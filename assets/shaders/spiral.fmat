@@ -1,0 +1,34 @@
+// The hypnotic middle of the table. `hole` opens it into a black hole.
+material {
+  name: "Spiral",
+  shading_model: unlit,
+  blending: alpha,
+  parameters: [
+    { name: "phase", type: float, default: 0.0 },
+    { name: "hole", type: float, default: 0.0 },
+    { name: "glow", type: float, default: 0.0 },
+    { name: "one", type: vec3, hint: source_color, default: [0.03, 0.30, 0.30] },
+    { name: "two", type: vec3, hint: source_color, default: [0.95, 0.70, 0.22] },
+  ],
+}
+
+fragment {
+  void Surface(inout MaterialInputs material) {
+    highp vec2 u = GetUV0() * 2.0 - 1.0;
+    highp float r = length(u);
+    highp float a = atan(u.y, u.x);
+    highp float turn = a * 3.0 + log(r + 0.03) * 6.5 - material_params.phase;
+    float arms = smoothstep(-0.12, 0.12, sin(turn));
+    vec3 color = mix(material_params.one, material_params.two, arms * 0.85);
+    color *= 0.55 + 0.45 * smoothstep(0.0, 0.7, r);
+
+    float hole = material_params.hole;
+    float edge = hole * 0.55;
+    float ring = exp(-abs(r - edge) * (9.0 - 4.0 * hole)) * hole;
+    color = mix(color, vec3(0.0), smoothstep(edge + 0.05, edge - 0.04, r) * step(0.01, hole));
+    color += ring * vec3(3.2, 1.2, 0.35) * (0.7 + 0.3 * sin(turn * 2.0));
+    color += material_params.glow * arms * vec3(0.7, 0.2, 0.5);
+
+    material.base_color = vec4(color, smoothstep(1.0, 0.93, r));
+  }
+}

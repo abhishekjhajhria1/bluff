@@ -1,0 +1,364 @@
+import 'dart:convert';
+import 'dart:math';
+
+import 'package:flutter/foundation.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+
+import '../core/powers.dart';
+import '../core/table_host.dart';
+import '../core/throwables.dart';
+import 'catalog.dart';
+
+typedef MatchReward = ({int placeCoins, int bonus, bool botsOnly});
+
+/// Everything this player owns, saved on this phone. There is no account and
+/// no server: coins have no cash value and can't be sent to anyone, so the
+/// phone is trusted with them.
+class Profile extends ChangeNotifier {
+  Profile._(this._save, this._now);
+
+  static const _key = 'profile';
+  final Future<void> Function(String json) _save;
+  final DateTime Function() _now;
+
+  static Future<Profile> load() async {
+    final prefs = await SharedPreferences.getInstance();
+    return Profile.from(
+      prefs.getString(_key),
+      save: (json) => prefs.setString(_key, json),
+    );
+  }
+
+  factory Profile.from(
+    String? json, {
+    required Future<void> Function(String json) save,
+    DateTime Function() now = DateTime.now,
+  }) {
+    final p = Profile._(save, now);
+    try {
+      if (json != null) p._read(jsonDecode(json) as Json);
+    } catch (e) {
+      debugPrint('Saved profile was unreadable, starting fresh: $e');
+    }
+    return p;
+  }
+
+  /// Secret that lets this phone reclaim its seat after a dropped connection.
+  String token = () {
+    final rng = Random.secure();
+    return [
+      for (var i = 0; i < 24; i++)
+        rng.nextInt(256).toRadixString(16).padLeft(2, '0'),
+    ].join();
+  }();
+  String name = '';
+  String face = 'tiger';
+  String back = 'sunburst';
+  SuperPower superPower = SuperPower.xray;
+  int coins = startingCoins;
+  Map<PowerUp, int> tray = {
+    for (final p in PowerUp.values) p: startingTray[p] ?? 0,
+  };
+  bool sound = true;
+  bool premium = false;
+  final Set<String> _owned = {};
+
+  String _dailyDay = '';
+  int streak = 0;
+  String _adDay = '';
+  int _adsToday = 0;
+  String _missionDay = '';
+  Map<String, int> _progress = {};
+  Set<int> _claimed = {};
+  int matches = 0;
+  int wins = 0;
+  int caught = 0;
+  int lies = 0;
+
+  void _read(Json j) {
+    token = j['token'] as String? ?? token;
+    name = j['name'] as String? ?? '';
+    face = j['face'] as String? ?? face;
+    back = j['back'] as String? ?? back;
+    superPower = enumByName(SuperPower.values, j['super']) ?? superPower;
+    coins = j['coins'] as int? ?? coins;
+    final t = j['tray'] as Json?;
+    if (t != null) {
+      tray = {for (final p in PowerUp.values) p: t[p.name] as int? ?? 0};
+    }
+    sound = j['sound'] as bool? ?? true;
+    premium = j['premium'] as bool? ?? false;
+    _owned.addAll(((j['owned'] ?? const []) as List).cast<String>());
+    _dailyDay = j['dailyDay'] as String? ?? '';
+    streak = j['streak'] as int? ?? 0;
+    _adDay = j['adDay'] as String? ?? '';
+    _adsToday = j['ads'] as int? ?? 0;
+    _missionDay = j['missionDay'] as String? ?? '';
+    _progress = ((j['progress'] ?? const <String, Object?>{}) as Json)
+        .cast<String, int>();
+    _claimed = ((j['claimed'] ?? const []) as List).cast<int>().toSet();
+    matches = j['matches'] as int? ?? 0;
+    wins = j['wins'] as int? ?? 0;
+    caught = j['caught'] as int? ?? 0;
+    lies = j['lies'] as int? ?? 0;
+  }
+
+  Json toJson() => {
+    'token': token,
+    'name': name,
+    'face': face,
+    'back': back,
+    'super': superPower.name,
+    'coins': coins,
+    'tray': {for (final e in tray.entries) e.key.name: e.value},
+    'sound': sound,
+    'premium': premium,
+    'owned': _owned.toList(),
+    'dailyDay': _dailyDay,
+    'streak': streak,
+    'adDay': _adDay,
+    'ads': _adsToday,
+    'missionDay': _missionDay,
+    'progress': _progress,
+    'claimed': _claimed.toList(),
+    'matches': matches,
+    'wins': wins,
+    'caught': caught,
+    'lies': lies,
+  };
+
+  /// Applies a change, tells the UI and saves.
+  void _update(void Function() change) {
+    change();
+    notifyListeners();
+    _save(jsonEncode(toJson()));
+  }
+
+  String get _today => _day(_now());
+  static String _day(DateTime d) =>
+      '${d.year}-${'${d.month}'.padLeft(2, '0')}-${'${d.day}'.padLeft(2, '0')}';
+
+  /// What the table needs to know about this player.
+  Json hello() => {
+    't': 'hello',
+    'v': protocolVersion,
+    'token': token,
+    ...look(),
+  };
+
+  Json look() => {
+    'name': name,
+    'face': face,
+    'back': back,
+    'premium': premium,
+    'super': superPower.name,
+    'tray': {for (final e in tray.entries) e.key.name: e.value},
+  };
+
+  // --------------------------------------------------------------- identity
+
+  void rename(String value) => _update(() => name = value.trim());
+  void setSound(bool on) => _update(() => sound = on);
+
+  void setPremium(bool value) {
+    if (value == premium) return;
+    _update(() {
+      premium = value;
+      if (!value) {
+        if (!owns(faces, face)) face = faces.first.id;
+        if (!owns(backs, back)) back = backs.first.id;
+      }
+    });
+  }
+
+  // ------------------------------------------------------------------- shop
+
+  bool owns(List<LookItem> kind, String id) {
+    final item = kind.where((i) => i.id == id).firstOrNull;
+    if (item == null) return false;
+    return item.free ||
+        (item.premium ? premium : _owned.contains(_ownedKey(kind, id)));
+  }
+
+  static String _ownedKey(List<LookItem> kind, String id) =>
+      '${identical(kind, faces) ? 'face' : 'back'}:$id';
+
+  bool ownsSuper(SuperPower s) =>
+      s.price == 0 || _owned.contains('super:${s.name}');
+
+  bool _spend(int price, void Function() then) {
+    if (coins < price) return false;
+    _update(() {
+      coins -= price;
+      then();
+    });
+    return true;
+  }
+
+  /// Buys if needed, then wears it. False if it can't be had.
+  bool wear(List<LookItem> kind, LookItem item) {
+    void put() => identical(kind, faces) ? face = item.id : back = item.id;
+    if (owns(kind, item.id)) {
+      _update(put);
+      return true;
+    }
+    if (item.premium) return false;
+    return _spend(item.price, () {
+      _owned.add(_ownedKey(kind, item.id));
+      put();
+    });
+  }
+
+  bool chooseSuper(SuperPower s) {
+    if (ownsSuper(s)) {
+      _update(() => superPower = s);
+      return true;
+    }
+    return _spend(s.price, () {
+      _owned.add('super:${s.name}');
+      superPower = s;
+    });
+  }
+
+  bool buyPowerUp(PowerUp p) =>
+      (tray[p] ?? 0) < 99 &&
+      _spend(p.price, () => tray[p] = (tray[p] ?? 0) + 1);
+
+  /// The table says one of ours was used.
+  void powerUpSpent(PowerUp p) =>
+      _update(() => tray[p] = max(0, (tray[p] ?? 0) - 1));
+
+  /// Pays for a throw. False if it costs more than the player has.
+  bool payForThrow(Throwable t) {
+    if (t.premium && !premium) return false;
+    return _spend(t.price, () => _bump(MissionKind.throws, 1));
+  }
+
+  // ------------------------------------------------------------ daily bonus
+
+  bool get dailyReady => _dailyDay != _today;
+
+  /// The streak day the next claim would count as, today or tomorrow.
+  int get nextStreakDay {
+    final yesterday = _day(DateTime(_now().year, _now().month, _now().day - 1));
+    return _dailyDay == yesterday || !dailyReady ? streak + 1 : 1;
+  }
+
+  int get dailyAmount =>
+      dailyCoins[min(nextStreakDay, dailyCoins.length) - 1] * (premium ? 2 : 1);
+
+  int claimDaily() {
+    if (!dailyReady) return 0;
+    final amount = dailyAmount;
+    final day = nextStreakDay;
+    _update(() {
+      coins += amount;
+      streak = day;
+      _dailyDay = _today;
+    });
+    return amount;
+  }
+
+  // -------------------------------------------------------------------- ads
+
+  int get adsLeft => adsPerDay - (_adDay == _today ? _adsToday : 0);
+
+  /// Pays for one finished rewarded ad.
+  bool adWatched(int amount) {
+    if (adsLeft <= 0) return false;
+    _update(() {
+      if (_adDay != _today) {
+        _adDay = _today;
+        _adsToday = 0;
+      }
+      _adsToday++;
+      coins += amount;
+    });
+    return true;
+  }
+
+  // --------------------------------------------------------------- missions
+
+  void _rollMissions() {
+    if (_missionDay == _today) return;
+    _missionDay = _today;
+    _progress = {};
+    _claimed = {};
+  }
+
+  void _bump(MissionKind kind, int by) {
+    _rollMissions();
+    _progress[kind.name] = (_progress[kind.name] ?? 0) + by;
+  }
+
+  /// Today's three missions: a different trio each day, no two of a kind.
+  List<({int index, Mission mission, int progress, bool claimed})>
+  get missions {
+    final now = _now();
+    final day = DateTime.utc(
+      now.year,
+      now.month,
+      now.day,
+    ).difference(DateTime.utc(2024)).inDays;
+    final fresh = _missionDay == _today;
+    final picked = <int>[];
+    for (var i = 0; picked.length < 3; i++) {
+      final index = (day * 3 + i) % missionPool.length;
+      if (picked.every((p) => missionPool[p].kind != missionPool[index].kind)) {
+        picked.add(index);
+      }
+    }
+    return [
+      for (final i in picked)
+        (
+          index: i,
+          mission: missionPool[i],
+          progress: min(
+            missionPool[i].goal,
+            fresh ? _progress[missionPool[i].kind.name] ?? 0 : 0,
+          ),
+          claimed: fresh && _claimed.contains(i),
+        ),
+    ];
+  }
+
+  int claimMission(int index) {
+    final m = missions.where((m) => m.index == index).firstOrNull;
+    if (m == null || m.claimed || m.progress < m.mission.goal) return 0;
+    _update(() {
+      _claimed.add(index);
+      coins += m.mission.coins;
+    });
+    return m.mission.coins;
+  }
+
+  // ---------------------------------------------------------------- matches
+
+  /// Pays out a finished match. [result] is this player's row from the host.
+  MatchReward finishMatch(Json result) {
+    int n(String key) => result[key] is int ? result[key]! as int : 0;
+    final place = n('place');
+    final botsOnly = n('humans') < 2;
+    // Playing real people pays double what practice does.
+    final placeCoins = const {1: 100, 2: 60, 3: 40}[place] ?? 20;
+    final bonus = min<int>(50, n('caught') * 10) + min<int>(25, n('lies') * 5);
+    final reward = (
+      placeCoins: botsOnly ? placeCoins ~/ 2 : placeCoins,
+      bonus: botsOnly ? bonus ~/ 2 : bonus,
+      botsOnly: botsOnly,
+    );
+    _update(() {
+      coins += reward.placeCoins + reward.bonus;
+      matches++;
+      if (place == 1) wins++;
+      caught += n('caught');
+      lies += n('lies');
+      _bump(MissionKind.matches, 1);
+      if (place == 1) _bump(MissionKind.wins, 1);
+      _bump(MissionKind.caught, n('caught'));
+      _bump(MissionKind.lies, n('lies'));
+      _bump(MissionKind.powers, n('powers'));
+    });
+    return reward;
+  }
+}
