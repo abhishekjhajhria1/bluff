@@ -12,6 +12,7 @@ Future<void> main() async {
   await SystemChrome.setPreferredOrientations([DeviceOrientation.portraitUp]);
   final (profile, stage) = await (Profile.load(), Stage.create()).wait;
   final bluff = Bluff(profile: profile, stage: stage);
+  await stage?.settled;
   runApp(BluffApp(bluff));
   await bluff.start();
 }

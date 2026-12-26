@@ -102,6 +102,13 @@ class Stage {
       ]);
       scene.add(table);
       final stage = Stage._(scene, dream, chair, props, spiral).._furnish();
+      // Draws once, unseen. Shaders then compile behind the splash rather than
+      // in play, and a phone that can't run one gets the flat table.
+      await scene.warmUp(
+        [RenderView(camera: stage.camera)],
+        sliceBudget: const Duration(milliseconds: 50),
+        extraNodes: [await stage._body('tiger'), props['splat']!],
+      );
       return stage;
     } catch (e, s) {
       debugPrint('No 3D table on this phone: $e\n$s');
@@ -201,6 +208,9 @@ class Stage {
       _queue = _queue.then((_) => step()).catchError((Object e, StackTrace s) {
         debugPrint('Stage: $e\n$s');
       });
+
+  /// When everyone asked for so far has sat down.
+  Future<void> get settled => _queue;
 
   /// Shows only the player's own animal, close up.
   Future<void> seatHome(String face, String back) =>

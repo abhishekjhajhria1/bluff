@@ -59,9 +59,6 @@ class _Backdrop extends StatelessWidget {
         stage.scene,
         cameraBuilder: (_) => stage.camera,
         onTick: (_, dt) => bluff.tick(dt),
-        // Shaders compile behind the sky, not in the first seconds of play.
-        warmUp: true,
-        loadingBuilder: (_, _) => const _Sky(),
       ),
     );
   }
