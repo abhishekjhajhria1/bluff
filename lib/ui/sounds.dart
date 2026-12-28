@@ -22,6 +22,19 @@ enum Sfx {
   coin,
   win,
   tap,
+  squeak,
+  slap,
+  bees,
+  thunder,
+  fall,
+  clang,
+  warp,
+  rattle,
+  jackpot,
+  gust,
+  burp,
+  zip,
+  boing,
 }
 
 /// Short effects, mixed with whatever music the player already has on.

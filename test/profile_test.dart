@@ -1,3 +1,6 @@
+import 'dart:convert';
+import 'dart:math';
+
 import 'package:bluff/core/powers.dart';
 import 'package:bluff/core/throwables.dart';
 import 'package:bluff/player/catalog.dart';
@@ -47,14 +50,143 @@ void main() {
   test('ads pay out up to the daily limit', () {
     final p = open();
     for (var i = 0; i < adsPerDay; i++) {
-      expect(p.adWatched(adReward), isTrue);
+      expect(p.adWatched(50), isTrue);
     }
-    expect(p.adWatched(adReward), isFalse);
-    expect(p.coins, startingCoins + adsPerDay * adReward);
+    expect(p.adWatched(50), isFalse);
+    expect(p.coins, startingCoins + adsPerDay * 50);
     now = now.add(const Duration(days: 1));
     expect(p.adsLeft, adsPerDay);
-    expect(p.adWatched(adReward), isTrue);
+    expect(p.adWatched(50), isTrue);
     expect(p.adsLeft, adsPerDay - 1);
+  });
+
+  test('coin packs are paid for in ads, a few at a time if need be', () {
+    final pouch = adPacks.firstWhere((a) => a.id == 'pouch');
+    var p = open();
+    expect(p.adTowards(pouch), isFalse);
+    expect(p.adTowards(pouch), isFalse);
+    expect(p.coins, startingCoins);
+    // Two watched today, the last one tomorrow after a restart.
+    now = now.add(const Duration(days: 1));
+    p = open();
+    expect(p.watched(pouch), 2);
+    expect(p.adTowards(pouch), isTrue);
+    expect(p.coins, startingCoins + pouch.coins);
+    expect(p.watched(pouch), 0);
+
+    // Ads spent on packs count towards the day's limit like any other.
+    while (p.adsLeft > 0) {
+      p.adTowards(pouch);
+    }
+    final had = p.coins, part = p.watched(pouch);
+    expect(p.adTowards(pouch), isFalse);
+    expect((p.coins, p.watched(pouch)), (had, part));
+
+    // Bigger packs are never worse value.
+    final each = [
+      for (final a in adPacks)
+        if (a.box == null) a.coins / a.ads,
+    ];
+    expect(each, [...each]..sort());
+  });
+
+  test('box odds add up, and boxes keep to them', () {
+    for (final box in Box.values) {
+      expect(box.odds.values.reduce((a, b) => a + b), 100);
+      expect(box.odds.keys, containsAll(PrizeKind.values));
+      const boxes = 4000;
+      final p = open()..boxes[box] = boxes;
+      final seen = {for (final k in PrizeKind.values) k: 0};
+      final rng = Random(5);
+      var paid = 0, spare = 0;
+      for (var i = 0; i < boxes; i++) {
+        // Owning everything would turn looks and supers into coins.
+        final fresh = Profile.from(null, save: (_) async {})..boxes[box] = 1;
+        for (final prize in fresh.openBox(box, rng: rng)!) {
+          seen[prize.kind] = seen[prize.kind]! + 1;
+        }
+        final before = p.coins;
+        p.openBox(box, rng: rng);
+        paid += p.coins - before;
+        if (p.coins > before) spare++;
+      }
+      final draws = boxes * box.prizes;
+      for (final k in PrizeKind.values) {
+        expect(
+          seen[k]! / draws * 100,
+          closeTo(box.odds[k]!, 2.2),
+          reason: '$k',
+        );
+      }
+      // Even with everything owned, coins alone never pay for the next box.
+      expect(spare, greaterThan(0));
+      expect(paid / boxes, lessThan(box.price));
+      expect(p.openBox(box), isNull);
+    }
+  });
+
+  test('what comes out of a box is kept and can be used', () {
+    var p = open();
+    expect(p.boxes[Box.odd], 1);
+    expect(p.buyBox(Box.dream), isFalse);
+    p.adWatched(1000);
+    expect(p.buyBox(Box.dream), isTrue);
+    p.boxes[Box.dream] = 60;
+    final rng = Random(3), won = <Prize>[];
+    while (true) {
+      final prizes = p.openBox(Box.dream, rng: rng);
+      if (prizes == null) break;
+      won.addAll(prizes);
+    }
+    for (final prize in won) {
+      expect(prize.title, isNotEmpty);
+    }
+    p = open();
+    for (final f in faces.where((f) => !f.premium)) {
+      expect(p.owns(faces, f.id), isTrue, reason: f.id);
+    }
+    expect(SuperPower.values.every(p.ownsSuper), isTrue);
+    expect(p.owns(faces, 'lion'), isFalse);
+
+    // Won throws are used up before coins are.
+    final ammo = p.pockets.keys.first, coins = p.coins;
+    final free = p.pockets[ammo]!;
+    for (var i = 0; i < free; i++) {
+      expect(p.payForThrow(ammo), isTrue);
+    }
+    expect(p.coins, coins);
+    p.payForThrow(ammo);
+    expect(p.coins, coins - ammo.price);
+  });
+
+  test('every third match and every seventh day bring a box', () {
+    final p = open();
+    final got = [
+      for (var i = 0; i < 6; i++) p.finishMatch({'place': 2, 'humans': 2}).box,
+    ];
+    expect(got, [false, false, true, false, false, true]);
+    expect(p.boxes[Box.odd], 3);
+    for (var i = 0; i < 7; i++) {
+      expect(p.dailyBox, i == 6);
+      p.claimDaily();
+      now = now.add(const Duration(days: 1));
+    }
+    expect(p.boxes[Box.odd], 4);
+  });
+
+  test('a profile saved before boxes existed still opens', () {
+    final old = open().toJson()
+      ..remove('boxes')
+      ..remove('pockets')
+      ..remove('packs')
+      ..['coins'] = 77;
+    saved = jsonEncode(old);
+    final p = open();
+    expect(p.coins, 77);
+    expect(p.boxes[Box.odd], 1);
+    expect(p.pockets, isEmpty);
+    expect(p.adTowards(adPacks[1]), isFalse);
+    expect(open().watched(adPacks[1]), 1);
   });
 
   test('coins never go negative and nothing is charged twice', () {
@@ -107,9 +239,10 @@ void main() {
     }
     expect(seen.length, greaterThan(3));
 
-    for (var i = 0; i < 6; i++) {
+    for (var i = 0; i < 12; i++) {
       p.payForThrow(Throwable.tomato);
     }
+    p.openBox(Box.odd);
     p.finishMatch({
       'place': 1,
       'caught': 9,

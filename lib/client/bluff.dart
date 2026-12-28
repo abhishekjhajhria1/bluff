@@ -9,16 +9,18 @@ import '../core/table_host.dart';
 import '../core/throwables.dart';
 import '../money/ads.dart';
 import '../money/premium_store.dart';
+import '../player/catalog.dart';
 import '../player/profile.dart';
 import '../stage/stage.dart';
 import '../ui/fx/fx.dart';
 import '../ui/fx/table_fx.dart';
 import '../ui/sounds.dart';
 import '../ui/theme.dart';
+import '../ui/widgets.dart' show EmoteLook;
 import 'session.dart';
 import 'table_view.dart';
 
-enum Place { home, lobby, table, results }
+enum Place { home, box, lobby, table, results }
 
 /// The whole app's state: the player, the table they're at and the 3D stage.
 class Bluff extends ChangeNotifier with WidgetsBindingObserver {
@@ -63,7 +65,7 @@ class Bluff extends ChangeNotifier with WidgetsBindingObserver {
   Timer? _resultsTimer;
 
   Place get place => switch (view?.status) {
-    null => Place.home,
+    null => opening == null ? Place.home : Place.box,
     'lobby' => Place.lobby,
     'results' when _resultsShown => Place.results,
     'results' when view!.game == null => Place.lobby,
@@ -83,6 +85,68 @@ class Bluff extends ChangeNotifier with WidgetsBindingObserver {
   void tryOn(String? face) {
     trying = face;
     _profileChanged();
+  }
+
+  // -------------------------------------------------------------------- boxes
+
+  /// The box on the table, and what came out once it has burst.
+  Box? opening;
+  List<Prize>? prizes;
+  List<Prize> _won = const [];
+  int boxTaps = 0;
+  static const tapsToOpen = 3;
+  Timer? _boxTimer;
+
+  void openBox(Box box) {
+    if (_session != null || (profile.boxes[box] ?? 0) == 0) return;
+    _boxTimer?.cancel();
+    opening = box;
+    prizes = null;
+    boxTaps = 0;
+    // The player's own animal opens it, not one it was trying on.
+    if (trying != null) tryOn(null);
+    stage?.showBox(box.model);
+    notifyListeners();
+  }
+
+  void tapBox() {
+    final box = opening;
+    if (box == null || prizes != null || boxTaps >= tapsToOpen) return;
+    if (stage?.pokeBox() == false) return;
+    if (stage == null) sounds.play(Sfx.rattle);
+    buzz(strong: true);
+    if (++boxTaps == tapsToOpen) {
+      final won = _won = profile.openBox(box) ?? const [];
+      final rare = won.any((p) => p.rare);
+      stage?.burstBox([
+        for (final p in won)
+          switch (p.kind) {
+            PrizeKind.coins => 'coin',
+            PrizeKind.ammo => p.id,
+            PrizeKind.power => 'orb',
+            PrizeKind.look || PrizeKind.superPower => 'star',
+          },
+      ], rare: rare);
+      _boxTimer = Timer(Duration(milliseconds: stage == null ? 450 : 1700), () {
+        prizes = won;
+        if (stage == null) sounds.play(rare ? Sfx.jackpot : Sfx.win);
+        if (rare) fx.add(ConfettiFx());
+        notifyListeners();
+      });
+    }
+    notifyListeners();
+  }
+
+  void closeBox() {
+    _boxTimer?.cancel();
+    if (prizes == null && boxTaps == tapsToOpen) {
+      // Left before the lid was off. The prizes are theirs all the same.
+      say('In the box: ${_won.map((p) => p.title).join(', ')}.', seconds: 5);
+    }
+    opening = null;
+    prizes = null;
+    stage?.hideBox();
+    notifyListeners();
   }
 
   // ------------------------------------------------------------------- toasts
@@ -107,6 +171,7 @@ class Bluff extends ChangeNotifier with WidgetsBindingObserver {
   /// Opens a table. Returns what went wrong, or null.
   Future<String?> _open(Future<TableSession> Function() how) async {
     if (busy || _session != null) return 'One moment…';
+    if (opening != null) closeBox();
     busy = true;
     notifyListeners();
     try {
@@ -270,15 +335,21 @@ class Bluff extends ChangeNotifier with WidgetsBindingObserver {
     ..removeWhere((t) => !t.isActive)
     ..add(Timer(Duration(milliseconds: (seconds * 1000).round()), run));
 
-  Offset _over(TableView v, String id) =>
+  Offset _over(TableView v, String id, {bool onStage = false}) =>
       stage?.headOnScreen(id, size) ??
       (id == v.you
-          ? Offset(size.width / 2, size.height * 0.62)
+          ? Offset(size.width / 2, size.height * (onStage ? 0.20 : 0.62))
           : Offset(size.width / 2, size.height * 0.26));
 
-  void _bubble(TableView v, String id, String text, {Color? color}) => fx.add(
+  void _bubble(
+    TableView v,
+    String id,
+    String text, {
+    Color? color,
+    bool onStage = false,
+  }) => fx.add(
     SayFx(
-      _over(v, id) - const Offset(0, 26),
+      _over(v, id, onStage: onStage) - const Offset(0, 26),
       text,
       color: color ?? Tint.paper,
       size: 20,
@@ -295,6 +366,23 @@ class Bluff extends ChangeNotifier with WidgetsBindingObserver {
         _bubble(v, by!, 'Pass');
       case 'skipped':
         _bubble(v, by!, 'Brrr!', color: Tint.ice);
+      case 'emote':
+        final emote = enumByName(Emote.values, e['emote']);
+        if (emote == null) return;
+        _bubble(
+          v,
+          by!,
+          emote.line,
+          color: Tint.rose,
+          // The camera turns round to watch this phone's own animal.
+          onStage: stage != null,
+        );
+      case 'throw' when stage == null && e['target'] == v.you:
+        final item = enumByName(Throwable.values, e['item']);
+        if (item == null) return;
+        fx.add(ScreenSplat(item, DateTime.now().millisecond));
+        sounds.play(Sfx.splat);
+        buzz(strong: true);
       case 'power' || 'super':
         final name = e['type'] == 'super'
             ? enumByName(SuperPower.values, e['power'])?.title
@@ -307,6 +395,17 @@ class Bluff extends ChangeNotifier with WidgetsBindingObserver {
           '$name!$at',
           color: e['type'] == 'super' ? Tint.marigold : Tint.ice,
         );
+        if (target != v.you) return;
+        final news = switch (e['power']) {
+          'gag' => 'zipped you up. No calling until your next turn.',
+          'dare' => "dares you. You can't pass on your next turn.",
+          'spy' => 'saw two of your cards.',
+          _ => null,
+        };
+        if (news != null) {
+          buzz(strong: true);
+          say('${v.nameOf(by)} $news', seconds: 4);
+        }
       case 'secret':
         _bubble(v, by!, '???', color: const Color(0xFFCDBEFF));
       case 'swapped':
@@ -322,6 +421,23 @@ class Bluff extends ChangeNotifier with WidgetsBindingObserver {
           cards: (e['cards']! as List).cast(),
           seconds: 4,
         );
+      case 'spied':
+        say(
+          '${v.nameOf(e['with'] as String?)} is holding:',
+          cards: (e['cards']! as List).cast(),
+          seconds: 6,
+        );
+      case 'burped':
+        _later(1.5, () {
+          buzz(strong: true);
+          say(
+            'The black hole burps up a card for you:',
+            cards: (e['cards']! as List).cast(),
+            seconds: 4,
+          );
+        });
+      case 'blown':
+        _later(2.4, () => say("Everyone's cards blew one seat along."));
       case 'gotAway':
         say('You got away with it.');
       case 'spent':
@@ -330,8 +446,16 @@ class Bluff extends ChangeNotifier with WidgetsBindingObserver {
       case 'win':
         _winAt = DateTime.now();
         if (stage == null) _shout(Shout.win, by!);
-      case 'call' when stage == null:
-        _tellCall(v, e);
+      case 'call':
+        final extra = e['extra'] as int? ?? 0;
+        if (extra > 0) {
+          final who = v.nameOf(e['loser'] as String?);
+          _later(
+            Stage.pileMoves((e['cards']! as List).length),
+            () => say('Booby trap! $who got $extra extra cards.', seconds: 4),
+          );
+        }
+        if (stage == null) _tellCall(v, e);
     }
   }
 
@@ -413,12 +537,14 @@ class Bluff extends ChangeNotifier with WidgetsBindingObserver {
     final now = DateTime.now();
     if (now.difference(_lastThrow).inMilliseconds < 650) return;
     if (!profile.payForThrow(ammo)) {
-      say('Not enough coins for a ${ammo.title.toLowerCase()}.');
+      say('Not enough coins for that.');
       return;
     }
     _lastThrow = now;
     send({'t': 'throw', 'item': ammo.name, 'target': target});
   }
+
+  void emote(Emote emote) => send({'t': 'emote', 'emote': emote.name});
 
   // ---------------------------------------------------------------- lifecycle
 
@@ -448,6 +574,7 @@ class Bluff extends ChangeNotifier with WidgetsBindingObserver {
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
     _leave();
+    _boxTimer?.cancel();
     profile.removeListener(_profileChanged);
     store.dispose();
     super.dispose();

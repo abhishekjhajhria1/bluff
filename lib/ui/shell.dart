@@ -5,6 +5,7 @@ import 'package:material_ui/material_ui.dart';
 import '../client/bluff.dart';
 import 'art/cards.dart';
 import 'fx/fx.dart';
+import 'screens/box.dart';
 import 'screens/home.dart';
 import 'screens/lobby.dart';
 import 'screens/results.dart';
@@ -104,7 +105,8 @@ class _Screens extends StatelessWidget {
     return PopScope(
       canPop: place == Place.home,
       onPopInvokedWithResult: (popped, _) {
-        if (!popped) confirmLeave(context);
+        if (popped) return;
+        place == Place.box ? bluff.closeBox() : confirmLeave(context);
       },
       child: Scaffold(
         backgroundColor: Colors.transparent,
@@ -117,6 +119,7 @@ class _Screens extends StatelessWidget {
             key: ValueKey(place),
             child: switch (place) {
               Place.home => const HomeScreen(),
+              Place.box => const BoxScreen(),
               Place.lobby => const LobbyScreen(),
               Place.table => const TableScreen(),
               Place.results => const ResultsScreen(),

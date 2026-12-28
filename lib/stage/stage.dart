@@ -11,10 +11,14 @@ import '../core/table_host.dart';
 import '../core/throwables.dart';
 import '../ui/sounds.dart';
 import 'actor.dart';
+import 'bits.dart';
+import 'box_show.dart';
 import 'cards3d.dart';
 import 'clock.dart';
 import 'dream.dart';
 import 'math.dart';
+
+part 'stunts.dart';
 
 enum Shout { bluff, liar, honest, mirrored, win }
 
@@ -34,7 +38,12 @@ class _Place {
 
   /// Seconds left of a chair ride, and how wild it is.
   double ride = 0;
-  final List<({Node node, double born, double life})> stuck = [];
+  final List<({Node node, double born, double life, double size, bool hat})>
+  stuck = [];
+
+  /// The zip on their mouth, which isn't there yet before [zipFrom].
+  Node? zip;
+  double zipFrom = 0;
 }
 
 class _Cue {
@@ -44,12 +53,20 @@ class _Cue {
 }
 
 class _Missile {
-  _Missile(this.node, this.from, this.to, this.land);
+  _Missile(
+    this.node,
+    this.from,
+    this.to,
+    this.land, {
+    this.seconds = 0.62,
+    this.height = 0.55,
+    this.spin = 1,
+  });
   final Node node;
   final Vector3 from;
   final Vector3 Function() to;
   final void Function() land;
-  static const seconds = 0.62;
+  final double seconds, height, spin;
   double t = 0;
 }
 
@@ -66,6 +83,7 @@ class Stage {
   final _cards = CardFactory();
   final _clock = MeltingClock();
   final _rng = Random();
+  late final _bits = Bits(scene, _props);
 
   void Function(Shout shout, String who)? onShout;
   void Function(Sfx sound)? onSound;
@@ -118,6 +136,9 @@ class Stage {
 
   static const _propNames = [
     'tomato', 'egg', 'slipper', 'balloon', 'cake', 'rose', 'splat', //
+    'duck', 'crown', 'pie', 'trout', 'cactus', 'clock', 'cloud', 'hive', 'bee',
+    'anvil', 'star', 'heart', 'drop', 'puff', 'coin', 'bolt', 'zip', 'orb',
+    'flag', 'twister', 'oddbox', 'dreambox',
   ];
 
   void _furnish() {
@@ -244,17 +265,99 @@ class Stage {
   void poke() {
     final a = _places['home']?.actor;
     if (a == null) return;
+    final p = _places['home']!;
     [
       a.laugh,
       a.gasp,
       a.guilty,
       a.scheme,
       a.smug,
+      a.dance,
+      a.yawn,
+      a.spinOut,
+      a.inflate,
+      a.fidget,
       () => a.cheer(seconds: 2.4),
-    ][_rng.nextInt(6)]();
+      () {
+        a.rage();
+        _pound(5);
+      },
+      () {
+        a.kiss();
+        _at(Actor.kissed, () => _blowKiss(p));
+      },
+      // Pick on someone your own size.
+      () => _strike(p, _any(Throwable.values)),
+    ][_rng.nextInt(14)]();
+  }
+
+  T _any<T>(List<T> from) => from[_rng.nextInt(from.length)];
+
+  // -------------------------------------------------------------------- boxes
+
+  BoxShow? _box;
+  int _boxTicket = 0;
+
+  /// Drops a box on the table in front of the animal at home, once it has
+  /// sat down.
+  Future<void> showBox(String model) {
+    hideBox();
+    final ticket = _boxTicket;
+    return _then(() async {
+      if (ticket == _boxTicket && atHome) _dropBox(model);
+    });
+  }
+
+  void _dropBox(String model) {
+    final node = _props[model]!.clone();
+    scene.add(node);
+    _box = BoxShow(node, _bits, _sound, Vector3(0, tableTop, -0.30));
+    _shot = _Shot.box;
+    _at(0.5, () {
+      _shake = 0.05;
+      final a = _places['home']?.actor;
+      a?.gasp();
+      _at(1.2, () => a?.marvel(90));
+    });
+  }
+
+  /// Taps the box. False while it's still falling, or once it has given in.
+  bool pokeBox() {
+    final b = _box;
+    if (b == null || !b.ready) return false;
+    b.poke();
+    final a = _places['home']?.actor;
+    a?.gasp();
+    _at(0.8, () => a?.marvel(90));
+    return true;
+  }
+
+  /// Opens it. The [prizes] are props that rise out, [BoxShow.strain] later.
+  void burstBox(List<String> prizes, {bool rare = false}) {
+    _box?.burst(prizes, rare: rare);
+    _at(BoxShow.strain, () {
+      _shake = rare ? 0.12 : 0.07;
+      final a = _places['home']?.actor;
+      rare ? a?.cheer(seconds: 4.5) : _celebrate(_places['home'], 1);
+    });
+  }
+
+  void hideBox() {
+    _boxTicket++;
+    final b = _box;
+    if (b == null) return;
+    _box = null;
+    b.node.detach();
+    _bits.clear();
+    _bits.burst('puff', b.at + Vector3(0, 0.2, 0), count: 10, pull: 0.5);
+    if (_shot == _Shot.box) _shot = _Shot.home;
+    _places['home']?.actor.wave();
   }
 
   void _clearTable() {
+    _box?.node.detach();
+    _box = null;
+    _bits.clear();
     for (final p in _places.values) {
       _remove(p);
     }
@@ -279,6 +382,7 @@ class Stage {
     _dream
       ..sleep()
       ..chaos = 0;
+    _trapUp.target = 0;
   }
 
   String _plan = '';
@@ -387,10 +491,14 @@ class Stage {
         ..frozen = playing && g.frozen(p.id)
         ..asleep =
             t.status == 'playing' && !seat.bot && (!seat.connected || seat.away)
+        ..zipped = playing && g.gagged(p.id) && _time >= p.zipFrom
         ..thinking = playing && t.turn == p.id && !p.actor.frozen
         ..sulking = t.status == 'results' && t.results?.last.id == p.id
         ..gloating = t.status == 'results' && t.results?.first.id == p.id;
     }
+    final inPlay = g != null && t.status == 'playing';
+    _trapUp.target = inPlay && g.trapped && _busy == 0 ? 1 : 0;
+    _way.target = inPlay && !g.clockwise ? -1 : 1;
     _cold = g != null && t.status == 'playing' && g.frozen(t.you) ? 0.8 : 0;
     if (g == null || t.status != 'playing') {
       if (_busy == 0) _setPile(0);
@@ -427,6 +535,13 @@ class Stage {
   /// How many performances are holding cards mid-air.
   int _busy = 0;
   bool _dealing = false;
+
+  Node? _flag;
+  final _trapUp = Spring(0, stiffness: 260, damping: 9);
+
+  /// 1 while play goes clockwise, -1 the other way. The spiral shows which.
+  final _way = Spring(1, stiffness: 20, damping: 5);
+  int _glimpses = 0;
   final _hole = Spring(0, stiffness: 40, damping: 9);
   double _spin = 0;
 
@@ -512,6 +627,9 @@ class Stage {
           target!,
           enumByNameOr(Throwable.values, e['item'], Throwable.tomato),
         );
+      case 'emote':
+        final emote = Emote.values.where((v) => v.name == e['emote']);
+        if (emote.isNotEmpty) _performEmote(by!, emote.first);
       case 'secret':
         actor?.scheme();
         _sound(Sfx.power);
@@ -581,6 +699,11 @@ class Stage {
     final accuser = _places[by]?.actor, accused = _places[against]?.actor;
     _busy++;
     _spot = against;
+    _glimpses++;
+    final luck = _pick(e, 60);
+    for (final p in _places.values) {
+      p.actor.tense = true;
+    }
 
     // The accusation.
     final accusedAt = against == _me
@@ -655,6 +778,18 @@ class Stage {
     _at(verdict, () {
       _spot = loser;
       _star = loser;
+      // Lays the evidence down, out of the way of the loser's face.
+      for (final n in _shown) {
+        final at = n.position, turned = n.rotation, size = n.scale.x;
+        final flat = euler(0, -1.15, 0);
+        _bits.trick(0.45, (t) {
+          final k = ramp(t, 0.1, 0.45);
+          n
+            ..position = mix3(at, Vector3(at.x * 0.75, 0.86, 0.30), k)
+            ..rotation = turned.slerp(flat, k)
+            ..scale = Vector3.all(mix(size, 1.3, k));
+        });
+      }
       _shot = loser == _me ? _Shot.me : _Shot.launch;
       final shout = mirrored
           ? Shout.mirrored
@@ -664,19 +799,21 @@ class Stage {
       onShout?.call(shout, mirrored ? by : against);
       _sound(honest && !mirrored ? Sfx.honest : Sfx.liar);
       _shake = 0.07;
-      if (honest || mirrored) {
+      if (mirrored) {
         accused?.smug();
-        accuser?.facepalm();
+        _caught(_places[by], 1 + luck);
+      } else if (honest) {
+        luck % 4 == 1 ? accused?.dance(seconds: 3.4) : accused?.smug();
+        _regret(_places[by], luck);
       } else {
-        accused?.guilty();
-        _places[against]?.ride = 1.9;
+        _caught(_places[against], luck);
       }
       for (final p in _places.values) {
         if (p.id != by && p.id != against) {
           p.actor.laugh(delay: _rng.nextDouble() * 0.3);
         }
       }
-      if (!honest && !mirrored) accuser?.laugh(delay: 0.25);
+      if (!honest && !mirrored) _celebrate(_places[by], luck, delay: 0.25);
     });
 
     // The pile finds its new owner.
@@ -705,6 +842,32 @@ class Stage {
           ),
         );
       }
+      final extra = e['extra'] as int? ?? 0;
+      if (extra > 0) {
+        // The trap goes off: more where that came from.
+        _hole.target = 1;
+        _at(1.2, () => _hole.target = 0);
+        _sound(Sfx.warp);
+        _shake = 0.08;
+        _trapUp.target = 0;
+        _bits.burst('star', pileAt + Vector3(0, 0.2, 0), count: 12, out: 1.8);
+        for (var i = 0; i < extra; i++) {
+          _fly(
+            Flight(
+              _cards.make(back: 'sunburst'),
+              delay: 0.35 + i * 0.18,
+              seconds: 0.6,
+              from: () => pileAt,
+              to: () => _handOf(loser),
+              turnFrom: _faceDown(0),
+              turnTo: _held(loser),
+              height: 0.7,
+              spins: 2,
+              sizeTo: 0.9,
+            ),
+          );
+        }
+      }
       if (burnt > 0) {
         _hole.target = 0.8;
         _at(0.9, () => _hole.target = 0);
@@ -718,6 +881,9 @@ class Stage {
       _spot = null;
       _shot = _Shot.wide;
       _drama = 0;
+      for (final p in _places.values) {
+        p.actor.tense = false;
+      }
       _dream
         ..sleep()
         ..chaos = 0;
@@ -779,6 +945,7 @@ class Stage {
     Throwable.egg: Color(0xFFFFC531),
     Throwable.balloon: Color(0xFF6CC4F5),
     Throwable.cake: Color(0xFFFFF6EA),
+    Throwable.pie: Color(0xFFFFF8EE),
     Throwable.goldTomato: Color(0xFFFFB52B),
   };
 
@@ -809,127 +976,6 @@ class Stage {
     }
   }
 
-  void _performThrow(String by, String at, Throwable item) {
-    final from = _places[by], to = _places[at];
-    final mine = by == _me, atMe = at == _me;
-    if (to == null) return;
-    final aim = atMe ? _eye.value + Vector3(0, -0.05, -0.5) : to.actor.faceAt;
-    from?.actor.throwAt(aim);
-    _at(mine ? 0.05 : Actor.release, () {
-      _sound(Sfx.whoosh);
-      final start = mine
-          ? _eye.value + Vector3(0.5, -0.9, -0.8)
-          : from?.actor.handAt ?? pileAt;
-      final node = _prop(item);
-      scene.add(node..scale = Vector3.all(1.5));
-      _missiles.add(
-        _Missile(
-          node,
-          start,
-          () => atMe
-              ? _eye.value + (_look.value - _eye.value).normalized() * 0.55
-              : to.actor.faceAt,
-          () {
-            node.detach();
-            _sound(switch (item) {
-              Throwable.slipper => Sfx.thwack,
-              Throwable.balloon => Sfx.splash,
-              Throwable.rose => Sfx.coin,
-              _ => Sfx.splat,
-            });
-            if (atMe) {
-              onSplat?.call(item);
-              _shake = 0.05;
-            } else {
-              to.actor.hit(nice: item == Throwable.rose);
-              _stick(to, item);
-              for (final p in _places.values) {
-                if (p != to && p != from && !p.actor.busy) {
-                  p.actor.laugh(delay: 0.1 + _rng.nextDouble() * 0.4);
-                }
-              }
-            }
-          },
-        ),
-      );
-    });
-  }
-
-  /// Leaves a mess on the face, or a rose behind the ear.
-  void _stick(_Place p, Throwable item) {
-    final Node n;
-    final double life;
-    if (item == Throwable.rose || item == Throwable.slipper) {
-      if (item == Throwable.slipper) return;
-      n = _prop(item)
-        ..position = Vector3(0.16, 0.24, 0.10)
-        ..rotation = euler(0.5, 0.4, -0.9)
-        ..scale = Vector3.all(1.3);
-      life = 14;
-    } else {
-      n = _props['splat']!.clone();
-      _paint(n, _juice[item]!, rough: 0.15);
-      final muzzle = switch (p.face) {
-        'crocodile' => 0.40,
-        'elephant' => 0.24,
-        'fox' => 0.24,
-        _ => 0.245,
-      };
-      n
-        ..position = Vector3(
-          (_rng.nextDouble() - 0.5) * 0.10,
-          0.13 + _rng.nextDouble() * 0.05,
-          muzzle,
-        )
-        ..rotation = euler(0, 0, _rng.nextDouble() * 6)
-        ..scale = Vector3.all(1.15);
-      life = item == Throwable.balloon ? 2.2 : 6;
-    }
-    p.actor.headNode.add(n);
-    p.stuck.add((node: n, born: _time, life: life));
-    while (p.stuck.length > 4) {
-      p.stuck.removeAt(0).node.detach();
-    }
-  }
-
-  void _performPower(String by, String power, String? target) {
-    final actor = _places[by]?.actor, other = _places[target]?.actor;
-    switch (power) {
-      case 'freeze':
-        actor?.throwAt(other?.faceAt ?? pileAt);
-        _sound(Sfx.freeze);
-        _at(0.4, () => other?.gasp());
-      case 'swap' || 'potato':
-        if (target == null) return;
-        actor?.throwAt(other?.faceAt ?? pileAt);
-        _sound(Sfx.power);
-        final back = _table?.seat(by)?.back ?? 'sunburst';
-        for (var i = 0; i < (power == 'swap' ? 2 : 2); i++) {
-          final to = power == 'swap' && i == 1 ? by : target;
-          final from = to == by ? target : by;
-          _fly(
-            Flight(
-              _cards.make(back: back),
-              delay: 0.4 + 0.12 * i,
-              seconds: 0.6,
-              from: () => _handOf(from),
-              to: () => _handOf(to),
-              turnFrom: _held(from),
-              turnTo: _held(to),
-              height: 0.5,
-              spins: 2,
-              onLand: () => other?.gasp(),
-            ),
-          );
-        }
-      case 'wildfire':
-        actor?.cheer(seconds: 1.6);
-      default:
-        actor?.scheme();
-        _sound(Sfx.power);
-    }
-  }
-
   void _performWin(String by) {
     // A last-call challenge is acted out first.
     final wait = max(0.0, _callEnds - _time);
@@ -939,8 +985,28 @@ class Stage {
       _shot = by == _me ? _Shot.me : _Shot.seat;
       _sound(Sfx.win);
       onShout?.call(Shout.win, by);
-      _places[by]?.actor.cheer(seconds: 6);
+      final winner = _places[by];
+      _rng.nextBool()
+          ? winner?.actor.cheer(seconds: 6)
+          : winner?.actor.dance(seconds: 6);
       _dream.chaos = 0.5;
+      for (final p in _places.values) {
+        if (p != winner) _regret(p, _rng.nextInt(3));
+      }
+      if (winner == null) return;
+      for (var i = 0; i < 8; i++) {
+        _at(0.1 + i * 0.45, () {
+          _bits.burst(
+            i.isEven ? 'coin' : 'star',
+            _above(winner, 0.9),
+            count: 7,
+            out: 0.9,
+            up: 0.4,
+            pull: 3,
+            life: 1.3,
+          );
+        });
+      }
     });
     _at(4.6 + wait, () {
       _spot = null;
@@ -1012,6 +1078,10 @@ class Stage {
         eye = Vector3(0.18, 1.62, 1.55);
         look = Vector3(0, 0.92, -1.6);
         fov = 54;
+      case _Shot.box:
+        eye = Vector3(0.05, 2.10, 1.95);
+        look = Vector3(0, 0.90, -0.75);
+        fov = 57;
       case _Shot.wide:
         eye = Vector3(0, 2.62, 5.0);
         look = Vector3(0, 0.62, -0.75);
@@ -1148,7 +1218,7 @@ class Stage {
       }
     }
     for (final m in _missiles.toList()) {
-      m.t += dt / _Missile.seconds;
+      m.t += dt / m.seconds;
       if (m.t >= 1) {
         _missiles.remove(m);
         m.land();
@@ -1156,8 +1226,12 @@ class Stage {
       }
       m.node
         ..position =
-            mix3(m.from, m.to(), m.t) + Vector3(0, sin(m.t * pi) * 0.55, 0)
-        ..rotation = euler(m.t * 3, m.t * 11, m.t * 5);
+            mix3(m.from, m.to(), m.t) + Vector3(0, sin(m.t * pi) * m.height, 0)
+        ..rotation = euler(
+          m.t * 3 * m.spin,
+          m.t * 11 * m.spin,
+          m.t * 5 * m.spin,
+        );
     }
     for (var i = _turns.length - 1; i >= 0; i--) {
       final f = _turns[i], t = min(1.0, f.t + dt / 0.32);
@@ -1209,7 +1283,7 @@ class Stage {
           return true;
         }
         final fade = ((s.life - age) / 0.6).clamp(0.02, 1.0);
-        if (fade < 1) s.node.scale = Vector3.all(1.15 * fade);
+        if (fade < 1) s.node.scale = Vector3.all(s.size * fade);
         return false;
       });
     }
@@ -1224,8 +1298,12 @@ class Stage {
       _setLook(_dramaNow, _coldNow);
     }
 
+    _box?.tick(dt);
+    _bits.tick(dt);
+    _tickSigns(dt);
+    _way.tick(dt);
     _hole.tick(dt);
-    _spin += dt * (0.5 + 5 * _dramaNow + 9 * _hole.value.abs());
+    _spin += dt * _way.value * (0.5 + 5 * _dramaNow + 9 * _hole.value.abs());
     _spiral.parameters
       ..setFloat('phase', _spin % (2 * pi * 100))
       ..setFloat('hole', _hole.value.clamp(0.0, 1.0))
@@ -1239,4 +1317,4 @@ class Stage {
   double _nextGaze = 0;
 }
 
-enum _Shot { home, wide, seat, launch, pile, me }
+enum _Shot { home, box, wide, seat, launch, pile, me }

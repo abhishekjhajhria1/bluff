@@ -15,7 +15,8 @@ python3 icon.py                  # the app icon
   bones and weights, and written as GLB.
 - `anatomy.py`: the body all animals share, its skeleton and its clothes.
 - `species.py`: what makes each one a tiger, a panda or a crocodile.
-- `props.py`: the table, chairs, moon, fish, throwables and sky.
+- `props.py`: the table, chairs, moon, fish, throwables, mystery boxes, the
+  little bits that fly about, and sky.
 
 To add an animal: write it in `species.py`, build it, add it to `faces` in
 `lib/player/catalog.dart`, and run `portraits.py`. All of them share one

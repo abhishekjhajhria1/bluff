@@ -9,7 +9,7 @@ import '../core/table_host.dart';
 import '../core/throwables.dart';
 import 'catalog.dart';
 
-typedef MatchReward = ({int placeCoins, int bonus, bool botsOnly});
+typedef MatchReward = ({int placeCoins, int bonus, bool botsOnly, bool box});
 
 /// Everything this player owns, saved on this phone. There is no account and
 /// no server: coins have no cash value and can't be sent to anyone, so the
@@ -63,6 +63,15 @@ class Profile extends ChangeNotifier {
   bool premium = false;
   final Set<String> _owned = {};
 
+  /// Boxes waiting to be opened. Everyone starts with one.
+  Map<Box, int> boxes = {Box.odd: 1, Box.dream: 0};
+
+  /// Free throws, won from boxes.
+  Map<Throwable, int> pockets = {};
+
+  /// Ads watched so far towards each unfinished pack.
+  Map<String, int> _packs = {};
+
   String _dailyDay = '';
   int streak = 0;
   String _adDay = '';
@@ -94,9 +103,15 @@ class Profile extends ChangeNotifier {
     _adDay = j['adDay'] as String? ?? '';
     _adsToday = j['ads'] as int? ?? 0;
     _missionDay = j['missionDay'] as String? ?? '';
-    _progress = ((j['progress'] ?? const <String, Object?>{}) as Json)
-        .cast<String, int>();
+    _progress = Map.of(((j['progress'] ?? const {}) as Map).cast());
     _claimed = ((j['claimed'] ?? const []) as List).cast<int>().toSet();
+    if (j['boxes'] case final Json b) {
+      boxes = {for (final x in Box.values) x: b[x.name] as int? ?? 0};
+    }
+    if (j['pockets'] case final Json t) {
+      pockets = {for (final x in Throwable.values) x: ?t[x.name] as int?};
+    }
+    _packs = Map.of(((j['packs'] ?? const {}) as Map).cast());
     matches = j['matches'] as int? ?? 0;
     wins = j['wins'] as int? ?? 0;
     caught = j['caught'] as int? ?? 0;
@@ -121,6 +136,9 @@ class Profile extends ChangeNotifier {
     'missionDay': _missionDay,
     'progress': _progress,
     'claimed': _claimed.toList(),
+    'boxes': {for (final e in boxes.entries) e.key.name: e.value},
+    'pockets': {for (final e in pockets.entries) e.key.name: e.value},
+    'packs': _packs,
     'matches': matches,
     'wins': wins,
     'caught': caught,
@@ -228,11 +246,95 @@ class Profile extends ChangeNotifier {
   void powerUpSpent(PowerUp p) =>
       _update(() => tray[p] = max(0, (tray[p] ?? 0) - 1));
 
-  /// Pays for a throw. False if it costs more than the player has.
+  /// Pays for a throw, out of the pockets first. False if it costs more than
+  /// the player has.
   bool payForThrow(Throwable t) {
     if (t.premium && !premium) return false;
+    final free = pockets[t] ?? 0;
+    if (free > 0) {
+      _update(() {
+        free == 1 ? pockets.remove(t) : pockets[t] = free - 1;
+        _bump(MissionKind.throws, 1);
+      });
+      return true;
+    }
     return _spend(t.price, () => _bump(MissionKind.throws, 1));
   }
+
+  // ------------------------------------------------------------------ boxes
+
+  bool buyBox(Box box) =>
+      _spend(box.price, () => boxes[box] = (boxes[box] ?? 0) + 1);
+
+  /// Opens a box and hands over what was inside. The prizes are the player's
+  /// at once, whatever happens to the animation. Null without a box to open.
+  List<Prize>? openBox(Box box, {Random? rng}) {
+    final have = boxes[box] ?? 0;
+    if (have == 0) return null;
+    final dice = rng ?? Random.secure();
+    final won = <Prize>[];
+    _update(() {
+      boxes[box] = have - 1;
+      for (var i = 0; i < box.prizes; i++) {
+        final prize = _draw(box, dice);
+        _receive(prize);
+        won.add(prize);
+      }
+      _bump(MissionKind.boxes, 1);
+    });
+    return won;
+  }
+
+  Prize _draw(Box box, Random dice) {
+    T any<T>(List<T> from) => from[dice.nextInt(from.length)];
+    var roll = dice.nextInt(100);
+    final kind = box.odds.entries.firstWhere((e) => (roll -= e.value) < 0).key;
+    switch (kind) {
+      case PrizeKind.ammo:
+        final t = any([
+          for (final t in Throwable.values)
+            if (t.price > 0) t,
+        ]);
+        return Prize(kind, id: t.name, count: box.ammo);
+      case PrizeKind.power:
+        return Prize(kind, id: any(PowerUp.values).name, count: box.powers);
+      case PrizeKind.coins:
+        final (least, most) = box.coins;
+        return Prize(kind, count: least + dice.nextInt(most - least + 1));
+      case PrizeKind.look:
+        final lacking = [
+          for (final set in [faces, backs])
+            for (final item in set)
+              if (!item.premium && !owns(set, item.id)) item.id,
+        ];
+        if (lacking.isNotEmpty) return Prize(kind, id: any(lacking));
+      case PrizeKind.superPower:
+        final lacking = SuperPower.values.where((s) => !ownsSuper(s)).toList();
+        if (lacking.isNotEmpty) return Prize(kind, id: any(lacking).name);
+    }
+    return const Prize(PrizeKind.coins, count: nothingLeftCoins);
+  }
+
+  void _receive(Prize p) {
+    switch (p.kind) {
+      case PrizeKind.coins:
+        coins += p.count;
+      case PrizeKind.ammo:
+        final t = Throwable.values.byName(p.id);
+        pockets[t] = (pockets[t] ?? 0) + p.count;
+      case PrizeKind.power:
+        final power = PowerUp.values.byName(p.id);
+        tray[power] = min(99, (tray[power] ?? 0) + p.count);
+      case PrizeKind.look:
+        final face = faces.any((f) => f.id == p.id);
+        _owned.add(_ownedKey(face ? faces : backs, p.id));
+      case PrizeKind.superPower:
+        _owned.add('super:${p.id}');
+    }
+  }
+
+  /// Matches still to finish before the next free box.
+  int get matchesToBox => matchesPerBox - matches % matchesPerBox;
 
   // ------------------------------------------------------------ daily bonus
 
@@ -247,12 +349,16 @@ class Profile extends ChangeNotifier {
   int get dailyAmount =>
       dailyCoins[min(nextStreakDay, dailyCoins.length) - 1] * (premium ? 2 : 1);
 
+  /// Whether the next claim brings a box too: once a week, on day 7.
+  bool get dailyBox => nextStreakDay % dailyCoins.length == 0;
+
   int claimDaily() {
     if (!dailyReady) return 0;
     final amount = dailyAmount;
-    final day = nextStreakDay;
+    final day = nextStreakDay, box = dailyBox;
     _update(() {
       coins += amount;
+      if (box) boxes[Box.odd] = (boxes[Box.odd] ?? 0) + 1;
       streak = day;
       _dailyDay = _today;
     });
@@ -267,14 +373,39 @@ class Profile extends ChangeNotifier {
   bool adWatched(int amount) {
     if (adsLeft <= 0) return false;
     _update(() {
-      if (_adDay != _today) {
-        _adDay = _today;
-        _adsToday = 0;
-      }
-      _adsToday++;
+      _countAd();
       coins += amount;
     });
     return true;
+  }
+
+  void _countAd() {
+    if (_adDay != _today) {
+      _adDay = _today;
+      _adsToday = 0;
+    }
+    _adsToday++;
+  }
+
+  /// Ads already watched towards [pack].
+  int watched(AdPack pack) => _packs[pack.id] ?? 0;
+
+  /// Counts one finished ad towards [pack]. True when that paid for it, and
+  /// it has been handed over.
+  bool adTowards(AdPack pack) {
+    if (adsLeft <= 0) return false;
+    final done = watched(pack) + 1 >= pack.ads;
+    _update(() {
+      _countAd();
+      if (!done) {
+        _packs[pack.id] = watched(pack) + 1;
+        return;
+      }
+      _packs.remove(pack.id);
+      coins += pack.coins;
+      if (pack.box case final box?) boxes[box] = (boxes[box] ?? 0) + 1;
+    });
+    return done;
   }
 
   // --------------------------------------------------------------- missions
@@ -346,10 +477,12 @@ class Profile extends ChangeNotifier {
       placeCoins: botsOnly ? placeCoins ~/ 2 : placeCoins,
       bonus: botsOnly ? bonus ~/ 2 : bonus,
       botsOnly: botsOnly,
+      box: matchesToBox == 1,
     );
     _update(() {
       coins += reward.placeCoins + reward.bonus;
       matches++;
+      if (reward.box) boxes[Box.odd] = (boxes[Box.odd] ?? 0) + 1;
       if (place == 1) wins++;
       caught += n('caught');
       lies += n('lies');

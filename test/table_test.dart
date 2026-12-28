@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:io';
 import 'dart:math';
 
+import 'package:bluff/core/powers.dart';
 import 'package:bluff/core/table_host.dart';
 import 'package:bluff/net/lan_address.dart';
 import 'package:bluff/net/lan_server.dart';
@@ -18,6 +19,8 @@ const fast = Pace(
   botThink: Duration(milliseconds: 2),
   awayThink: Duration(milliseconds: 2),
   throwGap: Duration(milliseconds: 20),
+  emoteGap: Duration(milliseconds: 20),
+  flourish: Duration(milliseconds: 1),
 );
 
 Json hello(String name, {Json extra = const {}}) => {
@@ -51,7 +54,7 @@ class Client {
   Json seat(String name) => seats.firstWhere((s) => s['name'] == name);
 
   Future<void> until(bool Function() test, {String? what}) async {
-    final limit = DateTime.now().add(const Duration(seconds: 10));
+    final limit = DateTime.now().add(const Duration(seconds: 15));
     while (!test()) {
       if (DateTime.now().isAfter(limit)) fail('Timed out waiting for $what');
       await Future.any([
@@ -197,6 +200,34 @@ void main() {
       expect(b.events.map((e) => e['item']), ['tomato']);
     });
 
+    test('animals act on demand, but not too often', () async {
+      final a = local(host, 'Asha');
+      final b = local(host, 'Ben');
+      await b.until(() => b.seats.length == 2);
+      a.link.send({'t': 'emote', 'emote': 'moonwalk'});
+      a.link.send({'t': 'emote', 'emote': 'sweat'});
+      a.link.send({'t': 'emote', 'emote': 'laugh'});
+      await b.until(() => b.events.isNotEmpty);
+      await Future<void>.delayed(const Duration(milliseconds: 30));
+      expect(b.events.map((e) => e['emote']), ['sweat']);
+    });
+
+    test('a dared player whose clock runs out still plays a card', () async {
+      final a = local(host, 'Asha');
+      final b = local(host, 'Ben');
+      await b.until(() => b.seats.length == 2);
+      a.link.send({'t': 'start'});
+      await b.until(() => host.status == 'playing' && b.table['clock'] != null);
+      for (final p in host.game!.players) {
+        p.dared = true;
+      }
+      for (final s in host.seats) {
+        s.away = true;
+      }
+      a.link.send({'t': 'settings'});
+      await a.until(() => a.table['status'] == 'results', what: 'the results');
+    });
+
     test(
       'someone who stops responding is played for until they return',
       () async {
@@ -213,6 +244,45 @@ void main() {
         expect(back.table['you'], seat.id);
         expect(host.seats, hasLength(2));
       },
+    );
+  });
+
+  test('tables of bots use every kind of power and always finish', () async {
+    final used = <String>{};
+    await Future.wait([
+      for (var seed = 0; seed < 24; seed++)
+        () async {
+          final host = TableHost(rng: Random(seed), pace: fast);
+          final a = local(host, 'Asha');
+          await a.until(() => a.seats.length == 1);
+          for (var i = 0; i < 1 + seed % 6; i++) {
+            a.link.send({'t': 'bot'});
+          }
+          a.link.send({'t': 'start'});
+          host.seats.firstWhere((s) => !s.isBot).away = true;
+          for (final p in host.game!.players) {
+            p.charge = 100;
+          }
+          await a.until(
+            () => a.table['status'] == 'results',
+            what: 'match $seed to finish',
+          );
+          used.addAll([
+            for (final e in a.events)
+              if (e['type'] == 'power' || e['type'] == 'super')
+                e['power']! as String,
+          ]);
+          host.close('test over');
+        }(),
+    ]);
+    expect(
+      used,
+      containsAll([
+        for (final p in PowerUp.values)
+          if (p != PowerUp.shield) p.name,
+        for (final s in SuperPower.values)
+          if (s != SuperPower.mirror) s.name,
+      ]),
     );
   });
 

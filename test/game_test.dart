@@ -208,6 +208,110 @@ void main() {
       expect(g.player('c').hand, hasLength(3));
     });
 
+    test('about turn sends play the other way, for three or more', () {
+      final g = table(hands: hands, tray: one);
+      g.play('a', ['7S0'], '7');
+      g.usePowerUp('b', PowerUp.reverse);
+      g.closeWindow();
+      expect(g.turnPlayer.id, 'c');
+      g.pass('c');
+      expect(g.turnPlayer.id, 'b');
+      g.pass('b');
+      expect(g.pile, isEmpty);
+      expect(g.turnPlayer.id, 'a');
+
+      final two = table(
+        hands: {
+          'a': ['7S0', '2S0'],
+          'b': ['3S0'],
+        },
+        tray: one,
+      );
+      expect(() => two.usePowerUp('a', PowerUp.reverse), rule('both ways'));
+    });
+
+    test('booby trap adds two cards for whoever picks the pile up', () {
+      final g = table(hands: hands, tray: one);
+      expect(() => g.usePowerUp('a', PowerUp.trap), rule('no pile'));
+      g.play('a', ['KS0'], '7');
+      g.usePowerUp('b', PowerUp.trap);
+      expect(() => g.usePowerUp('c', PowerUp.trap), rule('already trapped'));
+      final out = g.burned.length;
+      g.call('c');
+      expect(g.player('a').hand, hasLength(4 + Game.trapCards));
+      expect(g.burned, hasLength(out - Game.trapCards));
+      expect(g.trapped, isFalse);
+
+      // Burning the pile takes the trap with it.
+      g.play('c', ['9S0'], '9');
+      g.usePowerUp('b', PowerUp.trap);
+      g.closeWindow();
+      g.pass('a');
+      g.pass('b');
+      expect(g.trapped, isFalse);
+    });
+
+    test('zip it stops calls until their turn, but never on last cards', () {
+      final g = table(hands: hands, tray: one);
+      g.usePowerUp('a', PowerUp.gag, target: 'c');
+      g.play('a', ['KS0'], '7');
+      expect(() => g.call('c'), rule('zipped up'));
+      g.closeWindow();
+      g.pass('b');
+      g.call('c');
+      expect(g.player('c').caught, 1);
+
+      final last = table(
+        hands: {
+          'a': ['KS0'],
+          'b': ['3S0'],
+        },
+        tray: one,
+      );
+      last.usePowerUp('a', PowerUp.gag, target: 'b');
+      last.play('a', ['KS0'], '7');
+      last.call('b');
+      expect(last.winnerId, isNull);
+    });
+
+    test('double dare rules out one pass', () {
+      final g = table(hands: hands, tray: one);
+      g.usePowerUp('a', PowerUp.dare, target: 'b');
+      g.play('a', ['7S0'], '7');
+      g.closeWindow();
+      expect(() => g.pass('b'), rule('dared'));
+      // A clock that runs out still has to meet the dare.
+      final move = Bot.timeout(g.viewFor('b'))!;
+      expect(move.cards, ['7D0']);
+      g.play('b', move.cards, move.rank);
+      g.closeWindow();
+      g.pass('c');
+      g.pass('a');
+      expect(g.turnPlayer.id, 'b');
+    });
+
+    test('crystal ball shows two cards to one player', () {
+      final g = table(hands: hands, tray: one)..takeEvents();
+      g.usePowerUp('a', PowerUp.spy, target: 'b');
+      final spied = g.takeEvents().singleWhere((e) => e['type'] == 'spied');
+      expect(spied['to'], 'a');
+      expect(spied['cards'], hasLength(2));
+      expect(hands['b'], containsAll(spied['cards']! as List));
+      expect(g.player('b').hand, hasLength(3));
+    });
+
+    test('pocket hole drops a card, but not the last one', () {
+      final g = table(hands: hands, tray: one);
+      g.usePowerUp('a', PowerUp.hole, card: '2S0');
+      expect(g.player('a').hand, isNot(contains('2S0')));
+      expect(g.burned, contains('2S0'));
+      g.player('a').hand = ['7S0'];
+      expect(
+        () => g.usePowerUp('a', PowerUp.hole, card: '7S0'),
+        rule('Keep at least one'),
+      );
+    });
+
     test('stock runs down, gifts go first, and three is the limit', () {
       final g = table(hands: hands, tray: one);
       g.player('a').gift = PowerUp.shield;
@@ -304,6 +408,35 @@ void main() {
       expect(last.player('a').hand, ['7S0']);
     });
 
+    test('cosmic burp feeds everyone but its owner', () {
+      final g = charged(SuperPower.burp);
+      final out = g.burned.length;
+      g.useSuper('a');
+      expect(g.player('a').hand, hasLength(4));
+      expect(g.player('b').hand, hasLength(4));
+      expect(g.player('c').hand, hasLength(4));
+      expect(g.burned, hasLength(out - 2));
+      for (final e in g.takeEvents().where((e) => e['type'] == 'burped')) {
+        expect(
+          g.player(e['to']! as String).hand,
+          containsAll(e['cards']! as List),
+        );
+      }
+    });
+
+    test('tornado moves every hand one seat, the way play is going', () {
+      final g = charged(SuperPower.tornado)..useSuper('a');
+      expect(g.player('b').hand, hands['a']);
+      expect(g.player('c').hand, hands['b']);
+      expect(g.player('a').hand, hands['c']);
+      g
+        ..direction = -1
+        ..player('a').charge = fullCharge
+        ..useSuper('a');
+      expect(g.player('a').hand, hands['a']);
+      expect(g.turnPlayer.id, 'a');
+    });
+
     test('mirror and umbrella are announced without saying which', () {
       final g = charged(SuperPower.mirror)..takeEvents();
       g.useSuper('a');
@@ -349,7 +482,8 @@ void main() {
         for (var i = 0; i < n; i++)
           Player(
             '$i',
-            superPower: SuperPower.values[rng.nextInt(4)],
+            superPower:
+                SuperPower.values[rng.nextInt(SuperPower.values.length)],
             tray: {for (final p in PowerUp.values) p: 1},
           ),
       ], rng: rng);
@@ -363,7 +497,7 @@ void main() {
         }
         // Someone mashes a random power now and then.
         if (rng.nextDouble() < 0.3) {
-          final p = g.players[rng.nextInt(n)];
+          final p = g.players[rng.nextInt(n)]..charge = fullCharge;
           final target = '${rng.nextInt(n)}';
           try {
             if (rng.nextBool()) {
@@ -371,7 +505,7 @@ void main() {
             } else {
               g.usePowerUp(
                 p.id,
-                PowerUp.values[rng.nextInt(4)],
+                PowerUp.values[rng.nextInt(PowerUp.values.length)],
                 target: target,
                 card: p.hand.firstOrNull,
               );
@@ -389,6 +523,25 @@ void main() {
           g.closeWindow();
         } else {
           final id = g.turnPlayer.id;
+          final power = bots[id]!.wantsPower(g.viewFor(id), id);
+          if (power?['t'] == 'super') {
+            g.useSuper(
+              id,
+              target: power!['target'] as String?,
+              cards: (power['cards']! as List).cast(),
+            );
+          } else if (power != null) {
+            try {
+              g.usePowerUp(
+                id,
+                PowerUp.values.byName(power['power']! as String),
+                target: power['target'] as String?,
+                card: power['card'] as String?,
+              );
+            } on RuleError {
+              // Aimed at someone already frozen, zipped or dared.
+            }
+          }
           final move = bots[id]!.takeTurn(g.viewFor(id));
           move == null ? g.pass(id) : g.play(id, move.cards, move.rank);
         }

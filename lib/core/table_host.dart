@@ -9,7 +9,7 @@ import 'throwables.dart';
 typedef Json = Map<String, Object?>;
 
 /// Bump when hosts and clients of different versions can't play together.
-const protocolVersion = 1;
+const protocolVersion = 2;
 
 /// One player's line to the host: a WebSocket for guests, a direct in-memory
 /// link for the person hosting.
@@ -29,6 +29,8 @@ class Pace {
     this.botThink = const Duration(milliseconds: 1100),
     this.awayThink = const Duration(milliseconds: 1500),
     this.throwGap = const Duration(milliseconds: 600),
+    this.emoteGap = const Duration(milliseconds: 1500),
+    this.flourish = const Duration(milliseconds: 1500),
   });
 
   final Duration claimWindow;
@@ -39,6 +41,10 @@ class Pace {
   final Duration botThink;
   final Duration awayThink;
   final Duration throwGap;
+  final Duration emoteGap;
+
+  /// Extra time to watch a power before a bot moves on.
+  final Duration flourish;
 }
 
 class Settings {
@@ -87,6 +93,7 @@ class Seat {
   bool away = false;
   int timeouts = 0;
   DateTime lastThrow = DateTime(2000);
+  DateTime lastEmote = DateTime(2000);
 
   bool get isBot => token == null;
   bool get connected => isBot || connection != null;
@@ -117,7 +124,8 @@ class TableHost {
   int _match = 0;
   int _nextSeat = 1;
   int _reveals = 0;
-  int _throws = 0;
+  int _antics = 0;
+  bool _flourish = false;
   bool _dealing = false;
   bool _paused = false;
   bool _closed = false;
@@ -299,6 +307,9 @@ class TableHost {
       case 'throw':
         _throwAt(seat, m);
         return;
+      case 'emote':
+        _emote(seat, enumByName(Emote.values, m['emote']));
+        return;
       case 'look':
         if (status == 'playing') return;
         _readLook(seat, m);
@@ -330,27 +341,34 @@ class TableHost {
         g.pass(seat.id);
       case 'call':
         g.call(seat.id, m['play'] as int?);
-      case 'power':
-        final p = enumByName(PowerUp.values, m['power']);
-        if (p == null) return;
-        g.usePowerUp(
-          seat.id,
-          p,
-          target: m['target'] as String?,
-          card: m['card'] as String?,
-        );
-      case 'super':
-        g.useSuper(
-          seat.id,
-          target: m['target'] as String?,
-          cards: ((m['cards'] ?? const []) as List).cast<String>().toList(),
-        );
+      case 'power' || 'super':
+        _usePower(g, seat, m);
       default:
         return;
     }
     seat.away = false;
     seat.timeouts = 0;
     _changed();
+  }
+
+  void _usePower(Game g, Seat seat, Json m) {
+    if (m['t'] == 'super') {
+      g.useSuper(
+        seat.id,
+        target: m['target'] as String?,
+        cards: ((m['cards'] ?? const []) as List).cast<String>().toList(),
+      );
+    } else {
+      final p = enumByName(PowerUp.values, m['power']);
+      if (p == null) return;
+      g.usePowerUp(
+        seat.id,
+        p,
+        target: m['target'] as String?,
+        card: m['card'] as String?,
+      );
+    }
+    _flourish = true;
   }
 
   void _hostCommand(Json m) {
@@ -365,7 +383,10 @@ class TableHost {
         final fresh = free.where((c) => !seats.any((s) => s.face == c.$2));
         final from = (fresh.isEmpty ? free : fresh).toList();
         final (name, face) = from[_rng.nextInt(from.length)];
-        seats.add(Seat('s${_nextSeat++}', name, face));
+        seats.add(
+          Seat('s${_nextSeat++}', name, face)
+            ..superPower = _any(SuperPower.values),
+        );
       case 'kick':
         final target = seats
             .where((s) => s.id == m['id'] && s.id != hostId)
@@ -401,17 +422,63 @@ class TableHost {
     _broadcast([_thrown(from, to, item)]);
     // Bots sometimes throw one back.
     if (to.isBot && _rng.nextDouble() < 0.35) {
-      Timer(Duration(milliseconds: 900 + _rng.nextInt(900)), () {
-        if (!_closed && seats.contains(to) && seats.contains(from)) {
-          _broadcast([_thrown(to, from, Throwable.tomato)]);
-        }
-      });
+      Timer(
+        Duration(milliseconds: 900 + _rng.nextInt(900)),
+        () => _botThrows(to, from),
+      );
     }
+  }
+
+  T _any<T>(List<T> from) => from[_rng.nextInt(from.length)];
+
+  void _botThrows(Seat from, Seat to) {
+    if (_closed || !seats.contains(to) || !seats.contains(from)) return;
+    // Mostly tomatoes, so the rest stay a surprise.
+    final item = _rng.nextBool()
+        ? Throwable.tomato
+        : _any(Throwable.values.where((t) => !t.premium).toList());
+    _broadcast([_thrown(from, to, item)]);
+  }
+
+  void _emote(Seat from, Emote? emote) {
+    if (emote == null || _reveal != null || _dealing) return;
+    final now = DateTime.now();
+    if (now.difference(from.lastEmote) < pace.emoteGap) return;
+    from.lastEmote = now;
+    _broadcast([_emoted(from, emote)]);
+    // Moods are catching.
+    final bots = seats.where((s) => s.isBot && s != from).toList();
+    if (bots.isEmpty || _rng.nextDouble() > 0.4) return;
+    final bot = _any(bots);
+    Timer(Duration(milliseconds: 900 + _rng.nextInt(1200)), () {
+      if (_closed || _reveal != null || !seats.contains(bot)) return;
+      _broadcast([_emoted(bot, _any(Emote.values))]);
+    });
+  }
+
+  Json _emoted(Seat from, Emote emote) => {
+    'type': 'emote',
+    'n': ++_antics,
+    'by': from.id,
+    'emote': emote.name,
+  };
+
+  /// A bot may throw something at whoever just lost a call, once everyone has
+  /// seen who that was.
+  void _botsHeckle(Json call) {
+    final loser = _seat(call['loser']! as String);
+    final bots = seats.where((s) => s.isBot && s != loser).toList();
+    if (bots.isEmpty || _rng.nextDouble() > 0.45) return;
+    final cards = (call['cards']! as List).length;
+    Timer(
+      pace.revealBase * 0.8 + pace.revealPerCard * cards,
+      () => _botThrows(_any(bots), loser),
+    );
   }
 
   Json _thrown(Seat from, Seat to, Throwable item) => {
     'type': 'throw',
-    'n': ++_throws,
+    'n': ++_antics,
     'by': from.id,
     'target': to.id,
     'item': item.name,
@@ -482,6 +549,7 @@ class TableHost {
       if (e['type'] == 'call') {
         _reveal = {...e, 'id': ++_reveals};
         _clockKey = '';
+        _botsHeckle(e);
       }
     }
     if (g != null && status == 'playing') {
@@ -522,7 +590,8 @@ class TableHost {
       key = '$_match:${g.step}:${seat.automatic}';
       span = seat.automatic
           ? (seat.isBot ? pace.botThink : pace.awayThink) *
-                (0.7 + _rng.nextDouble())
+                    (0.7 + _rng.nextDouble()) +
+                (_flourish ? pace.flourish : Duration.zero)
           : Duration(seconds: settings.turnSeconds);
       onEnd = () => _autoMove(seat);
     } else {
@@ -532,6 +601,7 @@ class TableHost {
     }
     if (key == _clockKey) return;
     _clockKey = key;
+    _flourish = false;
     _clock?.cancel();
     _cancelBots();
     _span = span;
@@ -555,7 +625,12 @@ class TableHost {
       _botTimers.add(
         Timer(window * (0.45 + _rng.nextDouble() * 0.45), () {
           if (_closed || _reveal != null || g.lastPlay?.id != playId) return;
-          g.call(s.id, playId);
+          try {
+            g.call(s.id, playId);
+          } on RuleError {
+            // Zipped up since it made up its mind.
+            return;
+          }
           _changed();
         }),
       );
@@ -567,6 +642,18 @@ class TableHost {
     final view = g.viewFor(seat.id);
     if (!seat.isBot) {
       if (++seat.timeouts >= 2) seat.away = true;
+    }
+    if (seat.isBot) {
+      final power = seat.bot!.wantsPower(view, seat.id);
+      if (power != null) {
+        try {
+          // Its move comes after everyone has seen this.
+          return _usePower(g, seat, power);
+        } on RuleError {
+          // Not now, then.
+        }
+      }
+      if (seat.bot!.knowsLie(view)) return g.call(seat.id, g.lastPlay!.id);
     }
     final move = seat.automatic ? seat.bot!.takeTurn(view) : Bot.timeout(view);
     if (move == null) {

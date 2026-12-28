@@ -24,10 +24,11 @@ fragment {
 
     float hole = material_params.hole;
     float edge = hole * 0.55;
-    float ring = exp(-abs(r - edge) * (9.0 - 4.0 * hole)) * hole;
-    color = mix(color, vec3(0.0), smoothstep(edge + 0.05, edge - 0.04, r) * step(0.01, hole));
-    color += ring * vec3(3.2, 1.2, 0.35) * (0.7 + 0.3 * sin(turn * 2.0));
-    color += material_params.glow * arms * vec3(0.7, 0.2, 0.5);
+    float ring = exp(-abs(r - edge) * 11.0) * hole;
+    float inside = (1.0 - smoothstep(edge - 0.06, edge + 0.03, r)) * step(0.01, hole);
+    color = mix(color, vec3(0.015, 0.0, 0.03) + ring * 0.2, inside);
+    color += ring * vec3(3.2, 1.2, 0.35) * (0.7 + 0.3 * sin(turn * 2.0)) * (1.0 - 0.8 * inside);
+    color += material_params.glow * arms * vec3(0.7, 0.2, 0.5) * (1.0 - inside * hole);
 
     material.base_color = vec4(color, smoothstep(1.0, 0.93, r));
   }

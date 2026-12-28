@@ -3,6 +3,8 @@ import 'package:material_ui/material_ui.dart';
 import '../client/bluff.dart';
 import '../core/powers.dart';
 import '../core/throwables.dart';
+import '../player/catalog.dart';
+import 'art/cards.dart';
 import 'sounds.dart';
 import 'theme.dart';
 
@@ -247,22 +249,49 @@ class Coins extends StatelessWidget {
 
 /// The player's balance. Counts up when coins arrive.
 class Purse extends StatelessWidget {
-  const Purse({super.key});
+  const Purse({this.onTap, super.key});
+
+  /// Where to get more, if there's somewhere to go from here.
+  final VoidCallback? onTap;
 
   @override
-  Widget build(BuildContext context) => Container(
-    height: 46,
-    padding: const EdgeInsets.symmetric(horizontal: 14),
-    decoration: BoxDecoration(
-      color: const Color(0xD91D1433),
-      borderRadius: BorderRadius.circular(23),
-    ),
-    child: TweenAnimationBuilder(
-      tween: IntTween(end: Bluff.of(context).profile.coins),
-      duration: const Duration(milliseconds: 700),
-      builder: (_, n, _) => Coins(n, color: Tint.paper),
-    ),
-  );
+  Widget build(BuildContext context) {
+    final coins = Container(
+      height: 46,
+      padding: EdgeInsets.fromLTRB(14, 0, onTap == null ? 14 : 8, 0),
+      decoration: BoxDecoration(
+        color: const Color(0xD91D1433),
+        borderRadius: BorderRadius.circular(23),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          TweenAnimationBuilder(
+            tween: IntTween(end: Bluff.of(context).profile.coins),
+            duration: const Duration(milliseconds: 700),
+            builder: (_, n, _) => Coins(n, color: Tint.paper),
+          ),
+          if (onTap != null) ...[
+            const SizedBox(width: 8),
+            const Icon(Icons.add_circle_rounded, color: Tint.marigold),
+          ],
+        ],
+      ),
+    );
+    if (onTap == null) return coins;
+    return Semantics(
+      button: true,
+      label: '${Bluff.of(context).profile.coins} coins. Get more',
+      excludeSemantics: true,
+      child: GestureDetector(
+        onTap: () {
+          Bluff.of(context).sounds.play(Sfx.tap);
+          onTap!();
+        },
+        child: coins,
+      ),
+    );
+  }
 }
 
 /// A photograph of an animal, as built for the 3D table.
@@ -299,6 +328,71 @@ class Portrait extends StatelessWidget {
   );
 }
 
+class BoxPicture extends StatelessWidget {
+  const BoxPicture(this.box, {this.size = 48, super.key});
+  final Box box;
+  final double size;
+
+  @override
+  Widget build(BuildContext context) => Image.asset(
+    'assets/portraits/${box.model}.png',
+    width: size,
+    height: size,
+    excludeFromSemantics: true,
+    errorBuilder: (_, _, _) =>
+        Icon(Icons.redeem_rounded, color: Tint.vermilion, size: size * .8),
+  );
+}
+
+/// Something out of a box.
+class PrizePicture extends StatelessWidget {
+  const PrizePicture(this.prize, {this.size = 60, super.key});
+  final Prize prize;
+  final double size;
+
+  @override
+  Widget build(BuildContext context) => SizedBox(
+    width: size,
+    height: size,
+    child: Center(
+      child: switch (prize.kind) {
+        PrizeKind.coins => Container(
+          width: size * .8,
+          height: size * .8,
+          decoration: BoxDecoration(
+            color: Tint.marigold,
+            shape: BoxShape.circle,
+            border: Border.all(color: Tint.marigoldDeep, width: size * .1),
+          ),
+        ),
+        PrizeKind.ammo => ThrowableIcon(
+          Throwable.values.byName(prize.id),
+          size: size,
+        ),
+        PrizeKind.power => _disc(
+          PowerUp.values.byName(prize.id).icon,
+          PowerUp.values.byName(prize.id).color,
+        ),
+        PrizeKind.superPower => _disc(
+          SuperPower.values.byName(prize.id).icon,
+          Tint.vermilion,
+        ),
+        PrizeKind.look =>
+          faces.any((f) => f.id == prize.id)
+              ? Portrait(prize.id, size: size)
+              : CardBack(prize.id, width: size * .68),
+      },
+    ),
+  );
+
+  Widget _disc(IconData icon, Color color) => Container(
+    width: size * .88,
+    height: size * .88,
+    decoration: BoxDecoration(color: color, shape: BoxShape.circle),
+    child: Icon(icon, color: Tint.paper, size: size * .48),
+  );
+}
+
 class ThrowableIcon extends StatelessWidget {
   const ThrowableIcon(this.item, {this.size = 36, super.key});
   final Throwable item;
@@ -317,12 +411,24 @@ extension PowerIcon on PowerUp {
     PowerUp.shield => Icons.beach_access_rounded,
     PowerUp.freeze => Icons.ac_unit_rounded,
     PowerUp.swap => Icons.swap_horiz_rounded,
+    PowerUp.reverse => Icons.cached_rounded,
+    PowerUp.trap => Icons.flag_rounded,
+    PowerUp.gag => Icons.voice_over_off_rounded,
+    PowerUp.dare => Icons.sports_mma_rounded,
+    PowerUp.spy => Icons.blur_circular_rounded,
+    PowerUp.hole => Icons.cyclone_rounded,
   };
   Color get color => switch (this) {
     PowerUp.peek => const Color(0xFF7A55D9),
     PowerUp.shield => const Color(0xFFC93F78),
     PowerUp.freeze => const Color(0xFF1F86B8),
     PowerUp.swap => const Color(0xFF23875A),
+    PowerUp.reverse => const Color(0xFF0E7C86),
+    PowerUp.trap => const Color(0xFFC62A20),
+    PowerUp.gag => const Color(0xFFB2459B),
+    PowerUp.dare => const Color(0xFFB4560A),
+    PowerUp.spy => const Color(0xFF4F46C8),
+    PowerUp.hole => const Color(0xFF5C6680),
   };
 }
 
@@ -332,6 +438,33 @@ extension SuperIcon on SuperPower {
     SuperPower.wildfire => Icons.local_fire_department_rounded,
     SuperPower.potato => Icons.outdoor_grill_rounded,
     SuperPower.mirror => Icons.flip_rounded,
+    SuperPower.burp => Icons.bubble_chart_rounded,
+    SuperPower.tornado => Icons.tornado_rounded,
+  };
+}
+
+extension EmoteLook on Emote {
+  IconData get icon => switch (this) {
+    Emote.laugh => Icons.sentiment_very_satisfied_rounded,
+    Emote.sweat => Icons.water_drop_rounded,
+    Emote.wave => Icons.waving_hand_rounded,
+    Emote.dance => Icons.music_note_rounded,
+    Emote.cry => Icons.sentiment_very_dissatisfied_rounded,
+    Emote.rage => Icons.whatshot_rounded,
+    Emote.yawn => Icons.bedtime_rounded,
+    Emote.kiss => Icons.favorite_rounded,
+  };
+
+  /// What goes in the speech bubble.
+  String get line => switch (this) {
+    Emote.laugh => 'Ha ha ha!',
+    Emote.sweat => 'Gulp.',
+    Emote.wave => 'Hello!',
+    Emote.dance => 'Woo hoo!',
+    Emote.cry => 'Waaah!',
+    Emote.rage => 'Grrrr!',
+    Emote.yawn => 'Yaaawn',
+    Emote.kiss => 'Mwah!',
   };
 }
 

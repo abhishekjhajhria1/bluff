@@ -45,6 +45,12 @@ class Player {
   bool mirror = false;
   bool frozen = false;
 
+  /// Can't call until their next turn.
+  bool gagged = false;
+
+  /// Can't pass on their next turn.
+  bool dared = false;
+
   // Tallies for rewards.
   int caught = 0;
   int liesSurvived = 0;
@@ -91,9 +97,15 @@ class Game {
     for (final p in players) {
       p.hand = sortHand(deck.take(cardsEach));
       deck.removeRange(0, cardsEach);
-      if (powersOn) p.gift = PowerUp.values[_rng.nextInt(4)];
     }
     burned = deck;
+    // About Turn means nothing with two players, so it isn't dealt to them.
+    final gifts = PowerUp.values
+        .where((p) => p != PowerUp.reverse || players.length > 2)
+        .toList();
+    for (final p in players) {
+      if (powersOn) p.gift = gifts[_rng.nextInt(gifts.length)];
+    }
     _turn = _rng.nextInt(players.length);
   }
 
@@ -110,6 +122,13 @@ class Game {
   /// Cards out of play: never dealt, or burned with the pile.
   late List<CardId> burned;
   List<CardId> pile = [];
+
+  /// The pile is booby trapped.
+  bool trapped = false;
+  static const trapCards = 2;
+
+  /// Which way play goes: 1 for clockwise, -1 for the other way.
+  int direction = 1;
   Play? lastPlay;
   String? rank;
   Phase phase = Phase.turn;
@@ -151,6 +170,7 @@ class Game {
     }
     _lastPlaySurvived();
     p.hand.removeWhere(cards.contains);
+    p.dared = false;
     p.actions++;
     pile.addAll(cards);
     rank = claim;
@@ -163,6 +183,7 @@ class Game {
   void pass(String id) {
     final p = _requireTurn(id);
     if (lastPlay == null) throw RuleError('You lead this round. Play a card.');
+    if (p.dared) throw RuleError('You were dared. No passing this time.');
     p.actions++;
     _event('pass', {'by': id});
     _advance();
@@ -180,6 +201,9 @@ class Game {
     if (play.by == id) throw RuleError("You can't call your own cards.");
 
     final caller = player(id);
+    if (caller.gagged && phase != Phase.lastCall) {
+      throw RuleError("You're zipped up until your next turn.");
+    }
     final claimant = player(play.by);
     final goingOut = claimant.hand.isEmpty;
     final honest = play.honest;
@@ -198,8 +222,11 @@ class Game {
       burned.addAll(taken.skip(keep));
       taken = taken.take(keep).toList();
     }
-    loser.hand = sortHand([...loser.hand, ...taken]);
+    final extra = trapped ? _fromHole(trapCards) : const <CardId>[];
+    trapped = false;
+    loser.hand = sortHand([...loser.hand, ...taken, ...extra]);
 
+    caller.dared = false;
     caller.actions++;
     if (honest) {
       claimant.addCharge(30);
@@ -218,10 +245,11 @@ class Game {
       'rank': play.rank,
       'honest': honest,
       'loser': loser.id,
-      'taken': taken.length,
+      'taken': taken.length + extra.length,
       'pile': pileSize,
       'mirrored': mirrored,
       'shielded': shielded,
+      'extra': extra.length,
     });
 
     if (honest && goingOut) {
@@ -267,11 +295,8 @@ class Game {
         if (p.shield) throw RuleError('Your Umbrella is already up.');
         p.shield = true;
       case PowerUp.freeze:
-        final t = _requireTarget(id, target);
+        final t = _requireWaiting(id, target);
         if (t.frozen) throw RuleError('They are already frozen.');
-        if (phase == Phase.turn && t == turnPlayer) {
-          throw RuleError("Too late, it's already their turn.");
-        }
         t.frozen = true;
       case PowerUp.swap:
         _requireTurn(id);
@@ -284,6 +309,36 @@ class Game {
         t.hand = sortHand([...t.hand.where((c) => c != got), card]);
         _event('swapped', {'to': id, 'with': t.id, 'gave': card, 'got': got});
         _event('swapped', {'to': t.id, 'with': id, 'gave': got, 'got': card});
+      case PowerUp.reverse:
+        if (players.length < 3) {
+          throw RuleError('With two of you, both ways round are the same.');
+        }
+        direction = -direction;
+      case PowerUp.trap:
+        if (pile.isEmpty) throw RuleError('There is no pile to trap.');
+        if (trapped) throw RuleError('This pile is already trapped.');
+        trapped = true;
+      case PowerUp.gag:
+        final t = _requireWaiting(id, target);
+        if (t.gagged) throw RuleError('They are already zipped up.');
+        t.gagged = true;
+      case PowerUp.dare:
+        final t = _requireWaiting(id, target);
+        if (t.dared) throw RuleError('They are already dared.');
+        t.dared = true;
+      case PowerUp.spy:
+        final t = _requireTarget(id, target);
+        if (t.hand.isEmpty) throw RuleError('They have no cards to see.');
+        final seen = shuffled(List.of(t.hand), _rng).take(2).toList();
+        _event('spied', {'to': id, 'with': t.id, 'cards': seen});
+      case PowerUp.hole:
+        _requireTurn(id);
+        if (card == null || !p.hand.contains(card)) {
+          throw RuleError('Pick a card to drop.');
+        }
+        if (p.hand.length < 2) throw RuleError('Keep at least one card.');
+        p.hand.remove(card);
+        burned.add(card);
     }
     p.usesLeft--;
     p.powersUsed++;
@@ -331,6 +386,22 @@ class Game {
       case SuperPower.mirror:
         if (p.mirror) throw RuleError('Your Mirror is already up.');
         p.mirror = true;
+      case SuperPower.burp:
+        _requireTurn(id);
+        for (final t in players) {
+          if (t == p) continue;
+          final got = _fromHole(1);
+          t.hand = sortHand([...t.hand, ...got]);
+          _event('burped', {'to': t.id, 'by': id, 'cards': got});
+        }
+      case SuperPower.tornado:
+        _requireTurn(id);
+        final n = players.length;
+        final hands = [for (final t in players) t.hand];
+        for (var i = 0; i < n; i++) {
+          players[(i + direction) % n].hand = hands[i];
+          _event('blown', {'to': players[i].id, 'by': id});
+        }
     }
     p.charge = 0;
     p.powersUsed++;
@@ -358,6 +429,8 @@ class Game {
       'burned': burned.length,
       'decks': decks,
       'powersOn': powersOn,
+      'direction': direction,
+      'trapped': trapped,
       'winner': winnerId,
       'lastPlay': play == null
           ? null
@@ -373,6 +446,10 @@ class Game {
         for (final p in players)
           if (p.frozen) p.id,
       ],
+      'gagged': [
+        for (final p in players)
+          if (p.gagged) p.id,
+      ],
       'me': {
         'hand': List.of(me.hand),
         'tray': {for (final e in me.tray.entries) e.key.name: e.value},
@@ -382,6 +459,8 @@ class Game {
         'super': me.superPower.name,
         'shield': me.shield,
         'mirror': me.mirror,
+        'gagged': me.gagged,
+        'dared': me.dared,
       },
     };
   }
@@ -434,6 +513,21 @@ class Game {
     return t;
   }
 
+  /// Someone else, whose turn hasn't started yet.
+  Player _requireWaiting(String id, String? target) {
+    final t = _requireTarget(id, target);
+    if (phase == Phase.turn && t == turnPlayer) {
+      throw RuleError("Too late, it's already their turn.");
+    }
+    return t;
+  }
+
+  /// Takes up to [count] random cards back out of the black hole.
+  List<CardId> _fromHole(int count) => [
+    for (var i = 0; i < count && burned.isNotEmpty; i++)
+      burned.removeAt(_rng.nextInt(burned.length)),
+  ];
+
   /// The last play can no longer be called, so a lie in it has paid off.
   void _lastPlaySurvived() {
     final play = lastPlay;
@@ -452,10 +546,11 @@ class Game {
     _event('burn', {'count': pile.length});
     burned.addAll(pile);
     pile = [];
+    trapped = false;
     rank = null;
   }
 
-  void _advance() => _giveTurn((_turn + 1) % players.length);
+  void _advance() => _giveTurn((_turn + direction) % players.length);
 
   /// Hands the turn to [index], skipping frozen players. If it comes back to
   /// whoever played last, everyone had their chance and the pile burns.
@@ -464,10 +559,11 @@ class Game {
     while (true) {
       final p = players[i];
       if (lastPlay?.by == p.id) _burnPile();
+      p.gagged = false;
       if (!p.frozen) break;
       p.frozen = false;
       _event('skipped', {'by': p.id});
-      i = (i + 1) % players.length;
+      i = (i + direction) % players.length;
     }
     _turn = i;
     step++;

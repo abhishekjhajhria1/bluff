@@ -5,13 +5,31 @@ import '../../core/powers.dart';
 import '../../player/catalog.dart';
 import '../../player/profile.dart';
 import '../art/cards.dart';
+import '../fx/table_fx.dart';
 import '../sounds.dart';
 import '../theme.dart';
 import '../widgets.dart';
 import 'home.dart';
+import 'house_ad.dart';
+
+enum ShopTab {
+  animals('Animals'),
+  cards('Cards'),
+  powers('Powers'),
+  supers('Supers'),
+  boxes('Boxes'),
+  coins('Coins'),
+  premium('Premium');
+
+  const ShopTab(this.title);
+  final String title;
+}
 
 /// Opens the shop under the player's animal, which tries things on.
-Future<void> openShop(BuildContext context, {int tab = 0}) async {
+Future<void> openShop(
+  BuildContext context, {
+  ShopTab tab = ShopTab.animals,
+}) async {
   final bluff = Bluff.of(context);
   await showModalBottomSheet<void>(
     context: context,
@@ -25,26 +43,29 @@ Future<void> openShop(BuildContext context, {int tab = 0}) async {
 
 class _Shop extends StatelessWidget {
   const _Shop(this.tab);
-  final int tab;
+  final ShopTab tab;
 
   @override
   Widget build(BuildContext context) {
     final height = MediaQuery.sizeOf(context).height;
-    return SizedBox(
-      height: height * .56,
-      child: Column(
-        children: [
-          const Align(
-            alignment: Alignment.centerRight,
-            child: Padding(
-              padding: EdgeInsets.only(right: 16, bottom: 8),
-              child: Purse(),
+    return DefaultTabController(
+      length: ShopTab.values.length,
+      initialIndex: tab.index,
+      child: SizedBox(
+        height: height * .56,
+        child: Column(
+          children: [
+            Align(
+              alignment: Alignment.centerRight,
+              child: Padding(
+                padding: const EdgeInsets.only(right: 16, bottom: 8),
+                child: Builder(
+                  builder: (context) =>
+                      Purse(onTap: () => _go(context, ShopTab.coins)),
+                ),
+              ),
             ),
-          ),
-          Expanded(
-            child: DefaultTabController(
-              length: 5,
-              initialIndex: tab,
+            Expanded(
               child: Container(
                 decoration: const BoxDecoration(
                   color: Tint.paper,
@@ -62,22 +83,23 @@ class _Shop extends StatelessWidget {
                       indicatorColor: Tint.vermilion,
                       dividerColor: Tint.paperDim,
                       labelPadding: const EdgeInsets.symmetric(horizontal: 12),
-                      tabs: const [
-                        Tab(text: 'Animals'),
-                        Tab(text: 'Cards'),
-                        Tab(text: 'Powers'),
-                        Tab(text: 'Supers'),
-                        Tab(text: 'Premium'),
+                      tabs: [
+                        for (final t in ShopTab.values) Tab(text: t.title),
                       ],
                     ),
-                    const Expanded(
+                    Expanded(
                       child: TabBarView(
                         children: [
-                          _Looks(animals: true),
-                          _Looks(animals: false),
-                          _Powers(),
-                          _Supers(),
-                          _Premium(),
+                          for (final t in ShopTab.values)
+                            switch (t) {
+                              ShopTab.animals => const _Looks(animals: true),
+                              ShopTab.cards => const _Looks(animals: false),
+                              ShopTab.powers => const _Powers(),
+                              ShopTab.supers => const _Supers(),
+                              ShopTab.boxes => const _Boxes(),
+                              ShopTab.coins => const _CoinPacks(),
+                              ShopTab.premium => const _Premium(),
+                            },
                         ],
                       ),
                     ),
@@ -85,12 +107,15 @@ class _Shop extends StatelessWidget {
                 ),
               ),
             ),
-          ),
-        ],
+          ],
+        ),
       ),
     );
   }
 }
+
+void _go(BuildContext context, ShopTab tab) =>
+    DefaultTabController.of(context).animateTo(tab.index);
 
 void _bought(Bluff bluff, bool ok) {
   bluff.sounds.play(ok ? Sfx.coin : Sfx.tap);
@@ -146,7 +171,7 @@ class _Looks extends StatelessWidget {
       bluff.sounds.play(Sfx.card);
     } else if (item.premium) {
       if (animals) bluff.tryOn(item.id);
-      DefaultTabController.of(context).animateTo(4);
+      _go(context, ShopTab.premium);
     } else if (animals && bluff.trying != item.id) {
       // First tap tries it on, the second buys it.
       bluff.tryOn(item.id);
@@ -335,6 +360,308 @@ class _Supers extends StatelessWidget {
       ],
     );
   }
+}
+
+/// Mystery boxes, with everything that can be in them and how likely it is.
+class _Boxes extends StatelessWidget {
+  const _Boxes();
+
+  @override
+  Widget build(BuildContext context) {
+    final p = Bluff.of(context).profile, n = p.matchesToBox;
+    return ListView(
+      padding: const EdgeInsets.fromLTRB(16, 16, 16, 28),
+      children: [
+        for (final box in Box.values) _BoxCard(box),
+        Text(
+          'Finish ${n == 1 ? '1 more match' : '$n more matches'} for a free '
+          'Odd Box. Day 7 of the daily coins brings one too.',
+          style: Lettering.label(18, Tint.ink),
+        ),
+        const SizedBox(height: 6),
+        Text(
+          'Each prize is drawn on its own with the chances above. When there '
+          'is no look or super left for you to win, you get '
+          '$nothingLeftCoins coins instead. Boxes are bought with coins or '
+          'ads, never with money.',
+          style: Lettering.body(14, Tint.ink),
+        ),
+      ],
+    );
+  }
+}
+
+class _BoxCard extends StatelessWidget {
+  const _BoxCard(this.box);
+  final Box box;
+
+  @override
+  Widget build(BuildContext context) {
+    final bluff = Bluff.of(context), p = bluff.profile;
+    final have = p.boxes[box] ?? 0;
+    return Container(
+      margin: const EdgeInsets.only(bottom: 14),
+      padding: const EdgeInsets.fromLTRB(10, 10, 12, 12),
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(18),
+      ),
+      child: Column(
+        children: [
+          Row(
+            children: [
+              BoxPicture(box, size: 84),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(box.title, style: Lettering.label(23, Tint.ink)),
+                    Text(
+                      '${box.prizes} prizes · you have $have',
+                      style: Lettering.body(14, Tint.ink),
+                    ),
+                  ],
+                ),
+              ),
+              SizedBox(
+                width: 104,
+                child: Column(
+                  children: [
+                    if (have > 0) ...[
+                      Slab(
+                        label: 'Open',
+                        height: 44,
+                        size: 21,
+                        onTap: () {
+                          Navigator.of(context).pop();
+                          bluff.openBox(box);
+                        },
+                      ),
+                      const SizedBox(height: 6),
+                    ],
+                    Slab(
+                      label: '${box.price}',
+                      icon: Icons.add_rounded,
+                      height: 44,
+                      size: 20,
+                      color: Tint.marigold,
+                      ink: Tint.ink,
+                      onTap: () => _bought(bluff, p.buyBox(box)),
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 8),
+          for (final e in box.odds.entries)
+            Padding(
+              padding: const EdgeInsets.only(top: 5, left: 4),
+              child: Row(
+                children: [
+                  SizedBox(
+                    width: 46,
+                    child: Text(
+                      '${e.value}%',
+                      style: Lettering.label(
+                        18,
+                        Tint.vermilionDeep,
+                        FontWeight.w700,
+                      ),
+                    ),
+                  ),
+                  Expanded(
+                    child: Text(
+                      box.describe(e.key),
+                      style: Lettering.body(15, Tint.ink),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+}
+
+/// Coins for sale, priced in ads.
+class _CoinPacks extends StatelessWidget {
+  const _CoinPacks();
+
+  @override
+  Widget build(BuildContext context) {
+    final p = Bluff.of(context).profile;
+    return ListView(
+      padding: const EdgeInsets.fromLTRB(16, 16, 16, 28),
+      children: [
+        Text(
+          'Paid for with ads, never with money',
+          style: Lettering.label(21, Tint.ink),
+        ),
+        const SizedBox(height: 2),
+        Text(
+          'You start each ad yourself. Stop whenever you like: a half-paid '
+          'pack waits for you. '
+          '${p.adsLeft > 0 ? '${p.adsLeft} ads left today.' : 'No more ads today. Come back tomorrow.'}',
+          style: Lettering.body(14.5, Tint.ink),
+        ),
+        const SizedBox(height: 14),
+        for (final pack in adPacks) _PackRow(pack),
+      ],
+    );
+  }
+}
+
+class _PackRow extends StatelessWidget {
+  const _PackRow(this.pack);
+  final AdPack pack;
+
+  Future<void> _watch(BuildContext context) async {
+    final bluff = Bluff.of(context), p = bluff.profile;
+    if (!await watchAd(context)) return;
+    if (!p.adTowards(pack)) {
+      final left = pack.ads - p.watched(pack);
+      return bluff.say(
+        left == 1 ? 'One more ad to go.' : '$left more ads to go.',
+      );
+    }
+    bluff.sounds.play(Sfx.coin);
+    if (pack.box case final box?) {
+      return bluff.say('The ${box.title} is yours. Open it under Boxes.');
+    }
+    bluff
+      ..fx.add(
+        CoinsFx(
+          Offset(bluff.size.width / 2, bluff.size.height * .75),
+          Offset(bluff.size.width - 70, bluff.size.height * .40),
+        ),
+      )
+      ..say('+${pack.coins} coins');
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final p = Bluff.of(context).profile;
+    final seen = p.watched(pack), box = pack.box;
+    return Container(
+      margin: const EdgeInsets.only(bottom: 12),
+      padding: const EdgeInsets.fromLTRB(10, 10, 12, 10),
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(18),
+      ),
+      child: Row(
+        children: [
+          SizedBox(
+            width: 62,
+            height: 62,
+            child: box != null
+                ? BoxPicture(box, size: 62)
+                : _Heap(adPacks.indexOf(pack) + 1),
+          ),
+          const SizedBox(width: 12),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  box == null ? '${pack.coins} coins' : pack.title,
+                  style: Lettering.label(23, Tint.ink),
+                ),
+                Text(
+                  pack.ads == 1
+                      ? 'for 1 ad'
+                      : seen == 0
+                      ? 'for ${pack.ads} ads'
+                      : '$seen of ${pack.ads} ads watched',
+                  style: Lettering.body(14.5, Tint.ink),
+                ),
+                if (pack.ads > 1)
+                  Padding(
+                    padding: const EdgeInsets.only(top: 5),
+                    child: Row(
+                      children: [
+                        for (var i = 0; i < pack.ads; i++)
+                          Container(
+                            width: 14,
+                            height: 7,
+                            margin: const EdgeInsets.only(right: 4),
+                            decoration: BoxDecoration(
+                              color: i < seen ? Tint.leaf : Tint.paperDim,
+                              borderRadius: BorderRadius.circular(4),
+                            ),
+                          ),
+                      ],
+                    ),
+                  ),
+                if (box != null)
+                  Padding(
+                    padding: const EdgeInsets.only(top: 5),
+                    // What a random reward can be has to be clear before the
+                    // ad that pays for it.
+                    child: Text(
+                      '${box.prizes} prizes, each '
+                      '${[for (final e in box.odds.entries) '${e.value}% ${_short(e.key)}'].join(', ')}.',
+                      style: Lettering.body(12.5, Tint.ink),
+                    ),
+                  ),
+              ],
+            ),
+          ),
+          const SizedBox(width: 10),
+          SizedBox(
+            width: 104,
+            child: Slab(
+              label: 'Watch',
+              sub: pack.ads == 1 ? null : 'ad ${seen + 1} of ${pack.ads}',
+              icon: Icons.play_arrow_rounded,
+              height: 48,
+              size: 20,
+              color: Tint.peacock,
+              onTap: p.adsLeft > 0 ? () => _watch(context) : null,
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  static String _short(PrizeKind kind) => switch (kind) {
+    PrizeKind.ammo => 'free throws',
+    PrizeKind.power => 'a power-up',
+    PrizeKind.coins => 'coins',
+    PrizeKind.look => 'a new look',
+    PrizeKind.superPower => 'a new super',
+  };
+}
+
+/// A pile of coins that grows with the pack.
+class _Heap extends StatelessWidget {
+  const _Heap(this.size);
+  final int size;
+
+  @override
+  Widget build(BuildContext context) => Stack(
+    children: [
+      for (var row = 0; row < size; row++)
+        for (var i = 0; i < size - row; i++)
+          Positioned(
+            left: 31 - 13 + (i - (size - row - 1) / 2) * 17,
+            bottom: 8.0 + row * 12,
+            child: Container(
+              width: 26,
+              height: 26,
+              decoration: BoxDecoration(
+                color: Tint.marigold,
+                shape: BoxShape.circle,
+                border: Border.all(color: Tint.marigoldDeep, width: 4),
+              ),
+            ),
+          ),
+    ],
+  );
 }
 
 class _Premium extends StatelessWidget {

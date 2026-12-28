@@ -1,6 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 
 import '../../client/bluff.dart';
+import '../../player/catalog.dart';
 import '../fx/table_fx.dart';
 import '../sounds.dart';
 import '../theme.dart';
@@ -120,6 +121,22 @@ class _ResultsScreenState extends State<ResultsScreen> {
                             ),
                           ),
                           Coins(bluff.doubled ? total * 2 : total, size: 24),
+                        ],
+                      ),
+                      const SizedBox(height: 4),
+                      Row(
+                        children: [
+                          Expanded(
+                            child: Text(
+                              reward.box
+                                  ? 'And a free Odd Box. Open it from home.'
+                                  : 'Free Odd Box in '
+                                        '${bluff.profile.matchesToBox} more '
+                                        'match${bluff.profile.matchesToBox == 1 ? '' : 'es'}',
+                              style: Lettering.label(17, Tint.ink),
+                            ),
+                          ),
+                          BoxPicture(Box.odd, size: reward.box ? 46 : 28),
                         ],
                       ),
                       if (!bluff.doubled && bluff.profile.adsLeft > 0) ...[

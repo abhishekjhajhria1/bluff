@@ -47,6 +47,7 @@ class TableView {
         play.by != you &&
         !dealing &&
         reveal == null &&
+        (!game!.me.gagged || game!.phase == 'lastCall') &&
         game!.phase != 'over';
   }
 
@@ -101,6 +102,11 @@ class GameView {
   String? get winner => _j['winner'] as String?;
   int count(String id) => (_j['counts']! as Json)[id] as int? ?? 0;
   bool frozen(String id) => (_j['frozen']! as List).contains(id);
+  bool gagged(String id) => (_j['gagged']! as List).contains(id);
+  bool get trapped => _j['trapped'] == true;
+
+  /// Whether play goes clockwise.
+  bool get clockwise => _j['direction'] != -1;
 }
 
 class MyHand {
@@ -115,7 +121,9 @@ class MyHand {
       charge = j['charge']! as int,
       superPower = enumByName(SuperPower.values, j['super'])!,
       shield = j['shield'] == true,
-      mirror = j['mirror'] == true;
+      mirror = j['mirror'] == true,
+      gagged = j['gagged'] == true,
+      dared = j['dared'] == true;
   final List<CardId> cards;
   final Map<PowerUp, int> tray;
   final PowerUp? gift;
@@ -124,6 +132,8 @@ class MyHand {
   final SuperPower superPower;
   final bool shield;
   final bool mirror;
+  final bool gagged;
+  final bool dared;
 
   int stock(PowerUp p) => (tray[p] ?? 0) + (gift == p ? 1 : 0);
 }

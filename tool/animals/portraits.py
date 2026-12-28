@@ -13,7 +13,10 @@ from PIL import Image
 
 root = Path(__file__).resolve().parents[2] / 'assets'
 ANIMALS = 'tiger elephant bear panda fox gorilla crocodile lion'.split()
-THINGS = 'tomato egg slipper balloon cake rose goldTomato'.split()
+THINGS = (
+    'tomato egg slipper balloon cake rose goldTomato pie trout duck cactus hive '
+    'cloud anvil crown clock oddbox dreambox'
+).split()
 (root / 'portraits').mkdir(exist_ok=True)
 
 
@@ -37,11 +40,13 @@ def shoot(name):
             aim, turn = Vector((0.03, -0.1, 1.28)), 0.62
     else:
         pts = [o.matrix_world @ Vector(c) for o in bpy.data.objects
-               if o.type == 'MESH' for c in o.bound_box]
+               if o.type == 'MESH' and o.name != 'Icosphere' for c in o.bound_box]
         lo = Vector(map(min, zip(*pts)))
         hi = Vector(map(max, zip(*pts)))
         aim = (lo + hi) / 2
-        back, turn, size = (hi - lo).length * 2.7, 0.5, 192
+        back, turn, size = (hi - lo).length * 1.85, 0.5, 192
+        if name.endswith('box'):
+            size = 448
     for o in bpy.context.scene.objects:
         if name == 'goldTomato' and o.type == 'MESH':
             m = bpy.data.materials.new('gold')

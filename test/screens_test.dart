@@ -10,11 +10,12 @@ import 'package:bluff/player/profile.dart';
 import 'package:bluff/stage/stage.dart';
 import 'package:bluff/ui/art/cards.dart';
 import 'package:bluff/ui/screens/results.dart';
+import 'package:bluff/ui/screens/shop.dart';
 import 'package:bluff/ui/shell.dart';
 import 'package:bluff/ui/widgets.dart';
 import 'package:flutter/services.dart';
-import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:material_ui/material_ui.dart';
 
 /// Plays through the real screens without the 3D table, which is also what a
 /// phone that can't draw it gets.
@@ -72,9 +73,10 @@ Future<void> main() async {
     }
   }
 
-  /// Lets the bots play until [done].
+  /// Lets the bots play until [done]. A long match with one seat asleep can
+  /// take ten minutes of game time.
   Future<void> until(WidgetTester tester, bool Function() done) async {
-    for (var i = 0; i < 6000 && !done(); i++) {
+    for (var i = 0; i < 15000 && !done(); i++) {
       await tester.pump(const Duration(milliseconds: 100));
     }
     expect(done(), isTrue);
@@ -99,10 +101,15 @@ Future<void> main() async {
       }
       await tester.tap(find.text('Shop'));
       await slide(tester);
-      for (final tab in ['Cards', 'Powers', 'Supers', 'Premium']) {
-        await tester.tap(find.text(tab).first);
+      for (final tab in ShopTab.values) {
+        final there = find.descendant(
+          of: find.byType(TabBar),
+          matching: find.text(tab.title),
+        );
+        await tester.ensureVisible(there);
+        await tester.tap(there);
         await slide(tester);
-        expect(tester.takeException(), isNull, reason: tab);
+        expect(tester.takeException(), isNull, reason: tab.title);
       }
       await tester.tapAt(const Offset(8, 30));
       await slide(tester);
@@ -110,6 +117,13 @@ Future<void> main() async {
       await tester.tap(find.text('Practice'));
       await until(tester, () => bluff.view?.myTurn ?? false);
       expect(tester.takeException(), isNull);
+      for (final drawer in ['Make a face', RegExp('Choose what to throw')]) {
+        await tester.tap(find.bySemanticsLabel(drawer).first);
+        await tester.pump(const Duration(milliseconds: 100));
+        expect(tester.takeException(), isNull, reason: '$drawer');
+        await tester.tap(find.byTooltip('Not now'));
+        await tester.pump(const Duration(milliseconds: 100));
+      }
       await until(tester, () => bluff.place == Place.results);
       await tester.pump(const Duration(seconds: 1));
       expect(find.byType(ResultsScreen), findsOneWidget);
@@ -208,8 +222,104 @@ Future<void> main() async {
     await close(tester);
   });
 
-  testWidgets('every animal and throwable has its picture', (tester) async {
+  testWidgets('a box opens after three taps', (tester) async {
+    await open(tester);
+    final p = bluff.profile;
+    expect(p.boxes[Box.odd], 1);
+    await tester.tap(find.text('Boxes'));
+    await slide(tester);
+    // The odds are on show before anything is bought or opened.
+    for (final kind in Box.odd.odds.keys) {
+      expect(find.text(Box.odd.describe(kind)), findsWidgets);
+    }
+    await tester.tap(find.text('Open'));
+    await slide(tester);
+    expect(bluff.place, Place.box);
+    for (var i = 0; i < Bluff.tapsToOpen; i++) {
+      expect(p.boxes[Box.odd], 1);
+      await tester.tapAt(const Offset(195, 380));
+      await tester.pump(const Duration(milliseconds: 600));
+    }
+    expect(p.boxes[Box.odd], 0);
+    expect(bluff.prizes, hasLength(Box.odd.prizes));
+    await slide(tester);
+    for (final prize in bluff.prizes!) {
+      expect(find.text(prize.title), findsWidgets);
+    }
+    expect(find.text('Open another'), findsNothing);
+    expect(tester.takeException(), isNull);
+    await tester.tap(find.text('Done'));
+    await tester.pump(const Duration(seconds: 1));
+    expect(bluff.place, Place.home);
+    await close(tester);
+  });
+
+  testWidgets('every kind of prize fits, even three long ones', (tester) async {
+    await open(tester, size: const Size(320, 568), text: 1.3);
+    bluff.profile.boxes[Box.dream] = 2;
+    bluff.openBox(Box.dream);
+    for (final prizes in const [
+      [
+        Prize(PrizeKind.ammo, id: 'balloon', count: 8),
+        Prize(PrizeKind.look, id: 'eyes'),
+        Prize(PrizeKind.superPower, id: 'burp'),
+      ],
+      [
+        Prize(PrizeKind.power, id: 'trap', count: 2),
+        Prize(PrizeKind.look, id: 'crocodile'),
+        Prize(PrizeKind.coins, count: 250),
+      ],
+    ]) {
+      bluff.prizes = prizes;
+      bluff.say('…');
+      await slide(tester);
+      expect(tester.takeException(), isNull);
+    }
+    await tester.tap(find.text('Wear it'));
+    await slide(tester);
+    expect(bluff.place, Place.home);
+    await close(tester);
+  });
+
+  testWidgets('coins are paid for one ad at a time', (tester) async {
+    await open(tester);
+    final p = bluff.profile, pouch = adPacks[1];
+    await tester.tap(find.bySemanticsLabel(RegExp('Get more')));
+    await slide(tester);
+    for (var i = 0; i < pouch.ads; i++) {
+      expect(p.coins, startingCoins);
+      expect(p.watched(pouch), i);
+      await tester.tap(
+        find.descendant(
+          of: find.ancestor(
+            of: find.text('${pouch.coins} coins'),
+            matching: find.byWidgetPredicate(
+              (w) => '${w.runtimeType}' == '_PackRow',
+            ),
+          ),
+          matching: find.text('Watch'),
+        ),
+      );
+      await slide(tester);
+      // No ad network here, so the game shows its own. It can't be skipped.
+      for (var s = 0; s < 11; s++) {
+        await tester.pump(const Duration(seconds: 1));
+      }
+      await tester.tap(find.byIcon(Icons.close_rounded).last);
+      await slide(tester);
+    }
+    expect(p.coins, startingCoins + pouch.coins);
+    expect(p.watched(pouch), 0);
+    expect(p.adsLeft, adsPerDay - pouch.ads);
+    expect(tester.takeException(), isNull);
+    await close(tester);
+  });
+
+  testWidgets('every animal, throwable and box has its picture', (
+    tester,
+  ) async {
     for (final n in [
+      ...Box.values.map((b) => b.model),
       ...faces.map((f) => f.id),
       ...Throwable.values.map((t) => t.name),
     ]) {

@@ -18,9 +18,29 @@ fill empty chairs. **Practice** plays against bots with no network at all.
 5. The first to get rid of every card wins, once there has been time to call
    the last play.
 
-Players also throw tomatoes, eggs, slippers, water balloons, cakes and roses,
-use power-ups (Peek, Umbrella, Freeze, Swap) and charge one super power (X-Ray,
-Wildfire, Hot Potato or Mirror) by catching lies and getting away with them.
+Everyone gets a free power-up each match and can bring more:
+
+| Power-up | |
+| --- | --- |
+| Peek | See one card from the last play |
+| Umbrella | Half the next pile you pick up burns |
+| Freeze | A player misses their next turn |
+| Swap | Trade a card for a random one of theirs |
+| About Turn | Play goes the other way round |
+| Booby Trap | Whoever picks up this pile gets 2 extra cards |
+| Zip It | A player can't call bluff until their next turn |
+| Double Dare | A player can't pass on their next turn |
+| Crystal Ball | See two cards in someone's hand |
+| Pocket Hole | Drop a card of yours into the black hole |
+
+Each player also brings one super power, which charges as they lie, catch liars
+and pick up the pile: X-Ray, Wildfire, Hot Potato, Mirror, Cosmic Burp or
+Tornado.
+
+None of the rest touches the rules. There are sixteen things to throw at each
+other, from tomatoes to an anvil, and each does something of its own when it
+lands. The smiley makes your own animal laugh, sweat, wave, dance, cry, rage,
+yawn or blow a kiss, whether you mean it or not.
 
 ## Running it
 
@@ -54,11 +74,31 @@ Everything to do with money is wired up with test values.
 
 ## Money
 
-Coins are earned by playing, the daily gift, missions and watching ads. They
-buy animals, card backs, power-ups and super powers, and are never sold.
-Premium is a single purchase: no ads, double daily coins, the lion king, two
-card backs and the golden tomato. It gives no edge at the table. Prices and
-rewards are in `lib/player/catalog.dart`.
+Coins are earned by playing, the daily gift and missions, or bought with ads:
+
+| Pack | Price |
+| --- | --- |
+| 60 coins | 1 ad |
+| 210 coins | 3 ads |
+| 500 coins | 6 ads |
+| An Odd Box | 2 ads |
+
+Players start every ad themselves, a half-paid pack keeps until they come back,
+and 12 ads a day is the most anyone can watch. After a match, an ad also doubles
+its coins. Coins are never sold for money.
+
+They buy animals, card backs, power-ups, super powers, things to throw and
+mystery boxes. The Odd Box (120 coins) has two prizes and the Dream Box (400)
+has three. A free Odd Box comes with the first launch, every third match and
+every seventh day in a row.
+
+Premium is a single purchase: no ads between matches, double daily coins, the
+lion king, two card backs and the golden tomato. It gives no edge at the table.
+
+Prices, rewards and box odds are all in `lib/player/catalog.dart`. The shop
+reads the odds from there, so what players are told is always what they get.
+Apple and Google both want the odds of random items shown, and AdMob wants them
+shown before an ad that pays for one: keep them on the screen.
 
 Coins and purchases are kept on the phone, so a determined player can edit
 their own coins. That is harmless while coins can't be bought.

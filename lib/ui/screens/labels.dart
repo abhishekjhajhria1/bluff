@@ -2,7 +2,9 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../client/bluff.dart';
 import '../../client/table_view.dart';
+import '../../core/powers.dart';
 import '../theme.dart';
+import '../widgets.dart';
 
 /// Names (and card counts) floating over the animals' heads.
 class SeatLabels extends StatelessWidget {
@@ -86,6 +88,16 @@ class SeatLabels extends StatelessWidget {
               style: Lettering.label(15, ink),
             ),
           ),
+          if (g != null && g.gagged(s.id))
+            Padding(
+              padding: const EdgeInsets.only(left: 4),
+              child: Icon(
+                PowerUp.gag.icon,
+                size: 15,
+                color: ink,
+                semanticLabel: 'zipped up',
+              ),
+            ),
           if (g != null) ...[
             const SizedBox(width: 6),
             Text(

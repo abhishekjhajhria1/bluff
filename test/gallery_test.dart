@@ -59,7 +59,7 @@ void main() {
                       ),
                   ],
                 ),
-                Row(
+                Wrap(
                   children: [
                     for (final t in Throwable.values)
                       CustomPaint(

@@ -59,13 +59,10 @@ class _Tool {
   IconData get icon => power?.icon ?? superPower!.icon;
   Color get color => power?.color ?? Tint.vermilion;
 
-  bool get aimed =>
-      power == PowerUp.freeze ||
-      power == PowerUp.swap ||
-      superPower == SuperPower.potato;
+  bool get aimed => power?.aimed ?? superPower == SuperPower.potato;
 
   /// Cards that must be picked first.
-  (int, int) get cards => power == PowerUp.swap
+  (int, int) get cards => (power?.needsCard ?? false)
       ? (1, 1)
       : superPower == SuperPower.potato
       ? (1, 2)
@@ -82,29 +79,43 @@ class _TableScreenState extends State<TableScreen> {
   final Set<CardId> _picked = {};
   String? _named;
   _Tool? _tool;
-  bool _ammo = false;
+  _Drawer? _drawer;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    // So the drawer opens with its pictures already there.
+    for (final t in Throwable.values) {
+      precacheImage(
+        AssetImage('assets/portraits/${t.name}.png'),
+        context,
+        onError: (_, _) {},
+      );
+    }
+  }
 
   void _tapSeat(String id) {
-    final bluff = Bluff.of(context), tool = _tool;
-    if (tool == null || !tool.aimed) return bluff.throwAt(id);
+    final tool = _tool;
+    tool == null || !tool.aimed
+        ? Bluff.of(context).throwAt(id)
+        : _use(tool, target: id);
+  }
+
+  void _use(_Tool tool, {String? target}) {
+    final bluff = Bluff.of(context), cards = _picked.toList();
     final (least, most) = tool.cards;
-    if (_picked.length < least || _picked.length > most) {
+    if (most > 0 && (cards.length < least || cards.length > most)) {
       return bluff.say(
         most == 1 ? 'Pick one card first.' : 'Pick one or two cards first.',
       );
     }
-    _use(tool, target: id);
-  }
-
-  void _use(_Tool tool, {String? target}) {
-    final cards = _picked.toList();
-    Bluff.of(context).send(
+    bluff.send(
       tool.power != null
           ? {
               't': 'power',
               'power': tool.power!.name,
               'target': target,
-              'card': cards.firstOrNull,
+              'card': most > 0 ? cards.first : null,
             }
           : {
               't': 'super',
@@ -114,7 +125,10 @@ class _TableScreenState extends State<TableScreen> {
     );
     setState(() {
       _tool = null;
-      if (tool.aimed) _picked.clear();
+      if (most > 0) {
+        _picked.clear();
+        _named = null;
+      }
     });
   }
 
@@ -209,8 +223,10 @@ class _TableScreenState extends State<TableScreen> {
                         onUse: () => _use(_tool!),
                         onClose: () => setState(() => _tool = null),
                       )
-                    else if (_ammo)
-                      _Ammo(onDone: () => setState(() => _ammo = false))
+                    else if (_drawer == _Drawer.ammo)
+                      _Ammo(onDone: () => setState(() => _drawer = null))
+                    else if (_drawer == _Drawer.emotes)
+                      _Emotes(onDone: () => setState(() => _drawer = null))
                     else if (leading)
                       _RankPicker(
                         named: _named,
@@ -220,7 +236,7 @@ class _TableScreenState extends State<TableScreen> {
                       _Tools(
                         game: g,
                         onTool: (tool) => setState(() => _tool = tool),
-                        onAmmo: () => setState(() => _ammo = true),
+                        onDrawer: (d) => setState(() => _drawer = d),
                       ),
                     const SizedBox(height: 6),
                     _Hand(
@@ -257,7 +273,7 @@ class _TableScreenState extends State<TableScreen> {
           child: Slab(
             label: 'Pass',
             color: Tint.peacock,
-            onTap: t.myTurn && g.lastPlay != null
+            onTap: t.myTurn && g.lastPlay != null && !g.me.dared
                 ? () => bluff.send({'t': 'pass'})
                 : null,
           ),
@@ -310,7 +326,9 @@ class _Top extends StatelessWidget {
               child: g == null
                   ? const SizedBox.shrink()
                   : Container(
-                      key: ValueKey('$rank${g.pile}'),
+                      key: ValueKey(
+                        '$rank ${g.pile} ${g.trapped} ${g.clockwise}',
+                      ),
                       height: 46,
                       padding: const EdgeInsets.symmetric(horizontal: 18),
                       decoration: BoxDecoration(
@@ -319,25 +337,46 @@ class _Top extends StatelessWidget {
                       ),
                       child: Center(
                         widthFactor: 1,
-                        child: Text.rich(
-                          TextSpan(
-                            text: rank == null
-                                ? 'New round'
-                                : rankName(rank, 2),
-                            style: Lettering.shout(
-                              21,
-                              rank == null ? Tint.paper : Tint.marigold,
-                            ),
+                        child: FittedBox(
+                          fit: BoxFit.scaleDown,
+                          child: Row(
                             children: [
-                              if (g.pile > 0)
-                                TextSpan(
-                                  text: '   ${g.pile} in the pile',
+                              Icon(
+                                g.clockwise
+                                    ? Icons.rotate_right_rounded
+                                    : Icons.rotate_left_rounded,
+                                size: 21,
+                                color: g.clockwise ? Tint.paper : Tint.ice,
+                                semanticLabel: g.clockwise
+                                    ? 'Play goes clockwise.'
+                                    : 'Play goes anticlockwise.',
+                              ),
+                              const SizedBox(width: 8),
+                              Text(
+                                rank == null ? 'New round' : rankName(rank, 2),
+                                style: Lettering.shout(
+                                  21,
+                                  rank == null ? Tint.paper : Tint.marigold,
+                                ),
+                              ),
+                              if (g.pile > 0) ...[
+                                const SizedBox(width: 12),
+                                Text(
+                                  '${g.pile} in the pile',
                                   style: Lettering.label(17),
                                 ),
+                              ],
+                              if (g.trapped) ...[
+                                const SizedBox(width: 6),
+                                Icon(
+                                  PowerUp.trap.icon,
+                                  size: 20,
+                                  color: const Color(0xFFFF8A73),
+                                  semanticLabel: 'Booby trapped',
+                                ),
+                              ],
                             ],
                           ),
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
                         ),
                       ),
                     ),
@@ -394,6 +433,12 @@ class _PromptState extends State<_Prompt> {
     if (t.dealing) return ('Dealing…', false);
     if (t.reveal != null || t.status == 'results') return ('', false);
     if (t.myTurn) {
+      if (g.me.dared && g.lastPlay != null) {
+        return (
+          'Double dared! No passing. ${rankName(g.rank!, 2)}, or so you say.',
+          true,
+        );
+      }
       return g.rank == null
           ? ('You lead. Pick 1 to 4 cards and name them anything.', true)
           : ('Your turn. Add ${rankName(g.rank!, 2)}, or pretend to.', true);
@@ -412,7 +457,10 @@ class _PromptState extends State<_Prompt> {
         return ('${t.nameOf(play.by)} is out! $claim? Last chance.', true);
       }
       if (g.phase == 'claim') {
-        return ('${t.nameOf(play.by)} says $claim. True?', true);
+        final said = '${t.nameOf(play.by)} says $claim';
+        return g.me.gagged
+            ? ("$said, and you're zipped up.", false)
+            : ('$said. True?', true);
       }
     }
     return ('${t.nameOf(g.turn)} is thinking…', false);
@@ -482,27 +530,39 @@ class _PromptState extends State<_Prompt> {
   }
 }
 
+/// What can take the place of the tools for a moment.
+enum _Drawer { ammo, emotes }
+
 class _Tools extends StatelessWidget {
   const _Tools({
     required this.game,
     required this.onTool,
-    required this.onAmmo,
+    required this.onDrawer,
   });
   final GameView game;
   final ValueChanged<_Tool> onTool;
-  final VoidCallback onAmmo;
+  final ValueChanged<_Drawer> onDrawer;
 
   @override
   Widget build(BuildContext context) {
     final bluff = Bluff.of(context), me = game.me;
     final ready = me.charge >= fullCharge;
+    // Only what can be used, with the free one of the match up front.
+    final have = [
+      for (final p in PowerUp.values)
+        if (me.stock(p) > 0 || p == PowerUp.shield && me.shield) p,
+    ];
+    if (me.gift case final gift? when have.remove(gift)) have.insert(0, gift);
     final row = Row(
       children: [
         Semantics(
           button: true,
           label: 'Choose what to throw. Now: ${bluff.ammo.title}',
           child: GestureDetector(
-            onTap: onAmmo,
+            onTap: () {
+              bluff.sounds.play(Sfx.tap);
+              onDrawer(_Drawer.ammo);
+            },
             child: Container(
               width: 52,
               height: 52,
@@ -515,27 +575,57 @@ class _Tools extends StatelessWidget {
             ),
           ),
         ),
-        const Spacer(),
-        if (game.powersOn) ...[
-          for (final p in PowerUp.values)
-            Padding(
-              padding: const EdgeInsets.only(left: 7),
-              child: _PowerDot(
-                power: p,
-                stock: me.usesLeft == 0 ? 0 : me.stock(p),
-                gift: me.gift == p,
-                armed: p == PowerUp.shield && me.shield,
-                onTap: () => me.usesLeft == 0
-                    ? bluff.say(
-                        'You used all $maxPowerUpsPerMatch power-ups this '
-                        'match.',
-                      )
-                    : me.stock(p) == 0
-                    ? bluff.say('No ${p.title} left. The shop has more.')
-                    : onTool(_Tool.power(p)),
-              ),
-            ),
-          const SizedBox(width: 12),
+        const SizedBox(width: 8),
+        Dot(
+          icon: Icons.add_reaction_rounded,
+          label: 'Make a face',
+          size: 52,
+          onTap: () => onDrawer(_Drawer.emotes),
+        ),
+        const SizedBox(width: 4),
+        if (!game.powersOn)
+          const Spacer()
+        else ...[
+          Expanded(
+            child: have.isEmpty
+                ? Text(
+                    'No power-ups left',
+                    textAlign: TextAlign.center,
+                    style: Lettering.label(16),
+                  )
+                : Align(
+                    alignment: Alignment.centerRight,
+                    child: SizedBox(
+                      height: 56,
+                      child: ListView(
+                        scrollDirection: Axis.horizontal,
+                        shrinkWrap: true,
+                        children: [
+                          for (final p in have)
+                            Padding(
+                              padding: const EdgeInsets.fromLTRB(6, 4, 0, 4),
+                              child: _PowerDot(
+                                power: p,
+                                stock: me.usesLeft == 0 ? 0 : me.stock(p),
+                                gift: me.gift == p,
+                                armed: p == PowerUp.shield && me.shield,
+                                onTap: () => me.usesLeft == 0
+                                    ? bluff.say(
+                                        'You used all $maxPowerUpsPerMatch '
+                                        'power-ups this match.',
+                                      )
+                                    : me.stock(p) == 0
+                                    ? bluff.say('${p.title} is ready.')
+                                    : onTool(_Tool.power(p)),
+                              ),
+                            ),
+                          const SizedBox(width: 6),
+                        ],
+                      ),
+                    ),
+                  ),
+          ),
+          const SizedBox(width: 6),
           _SuperDot(
             power: me.superPower,
             charge: me.charge / fullCharge,
@@ -691,8 +781,9 @@ class _ToolCard extends StatelessWidget {
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               Text(tool.blurb, style: Lettering.body(14, Tint.ink)),
-              if (tool.aimed)
+              if (tool.aimed || tool.cards.$2 > 0)
                 Text(switch (tool.cards) {
+                  (1, 1) when !tool.aimed => 'Pick a card, then press Use.',
                   (1, 1) => 'Pick a card, then tap a player.',
                   (1, 2) => 'Pick 1 or 2 cards, then tap a player.',
                   _ => 'Tap a player.',
@@ -717,6 +808,7 @@ class _ToolCard extends StatelessWidget {
   );
 }
 
+/// Everything there is to throw, all in view.
 class _Ammo extends StatelessWidget {
   const _Ammo({required this.onDone});
   final VoidCallback onDone;
@@ -724,31 +816,53 @@ class _Ammo extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final bluff = Bluff.of(context), p = bluff.profile;
-    return Paper(
-      radius: 16,
-      padding: const EdgeInsets.all(6),
-      child: Row(
-        children: [
-          for (final item in Throwable.values)
-            if (!item.premium || p.premium)
-              Expanded(
-                child: Semantics(
-                  button: true,
-                  selected: bluff.ammo == item,
-                  label: '${item.title}, ${item.price} coins',
-                  excludeSemantics: true,
-                  child: GestureDetector(
-                    behavior: HitTestBehavior.opaque,
-                    onTap: () {
-                      bluff
-                        ..pickAmmo(item)
-                        ..say('Now tap an animal.');
-                      onDone();
-                    },
+    final items = [
+      for (final t in Throwable.values)
+        if (!t.premium || p.premium) t,
+    ];
+    return _DrawerPaper(
+      title: 'Throw what?',
+      onDone: onDone,
+      cells: [
+        for (final item in items)
+          () {
+            final free = p.pockets[item] ?? 0;
+            final can = free > 0 || p.coins >= item.price;
+            final cost = free > 0
+                ? '$free free'
+                : item.price == 0
+                ? 'free'
+                : '${item.price} coins';
+            return Semantics(
+              button: true,
+              selected: bluff.ammo == item,
+              label: '${item.title}, $cost',
+              excludeSemantics: true,
+              child: GestureDetector(
+                behavior: HitTestBehavior.opaque,
+                onTap: () {
+                  bluff
+                    ..pickAmmo(item)
+                    ..say('Now tap an animal.');
+                  onDone();
+                },
+                child: Opacity(
+                  opacity: can ? 1 : .45,
+                  child: FittedBox(
+                    fit: BoxFit.scaleDown,
                     child: Column(
                       children: [
                         ThrowableIcon(item, size: 38),
-                        if (item.price == 0)
+                        if (free > 0)
+                          Container(
+                            padding: const EdgeInsets.symmetric(horizontal: 6),
+                            decoration: BoxDecoration(
+                              color: Tint.leaf,
+                              borderRadius: BorderRadius.circular(7),
+                            ),
+                            child: Text('×$free', style: Lettering.label(14)),
+                          )
+                        else if (item.price == 0)
                           Text('free', style: Lettering.label(14, Tint.ink))
                         else
                           Coins(item.price, size: 14),
@@ -757,10 +871,106 @@ class _Ammo extends StatelessWidget {
                   ),
                 ),
               ),
-        ],
-      ),
+            );
+          }(),
+      ],
     );
   }
+}
+
+/// What the player's own animal can be made to do, meant or not.
+class _Emotes extends StatelessWidget {
+  const _Emotes({required this.onDone});
+  final VoidCallback onDone;
+
+  @override
+  Widget build(BuildContext context) {
+    final bluff = Bluff.of(context);
+    return _DrawerPaper(
+      title: 'Make a face. Nobody has to know if you mean it.',
+      onDone: onDone,
+      columns: 4,
+      cells: [
+        for (final e in Emote.values)
+          Semantics(
+            button: true,
+            label: e.title,
+            excludeSemantics: true,
+            child: GestureDetector(
+              onTap: () {
+                bluff
+                  ..sounds.play(Sfx.tap)
+                  ..emote(e);
+                onDone();
+              },
+              child: Container(
+                height: 44,
+                margin: const EdgeInsets.all(2),
+                padding: const EdgeInsets.symmetric(horizontal: 6),
+                decoration: BoxDecoration(
+                  color: Tint.paperDim,
+                  borderRadius: BorderRadius.circular(12),
+                ),
+                child: FittedBox(
+                  fit: BoxFit.scaleDown,
+                  child: Row(
+                    children: [
+                      Icon(e.icon, color: Tint.vermilionDeep, size: 22),
+                      const SizedBox(width: 5),
+                      Text(e.title, style: Lettering.label(18, Tint.ink)),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+          ),
+      ],
+    );
+  }
+}
+
+class _DrawerPaper extends StatelessWidget {
+  const _DrawerPaper({
+    required this.title,
+    required this.cells,
+    required this.onDone,
+    this.columns = 8,
+  });
+  final String title;
+  final List<Widget> cells;
+  final VoidCallback onDone;
+  final int columns;
+
+  @override
+  Widget build(BuildContext context) => Paper(
+    radius: 16,
+    padding: const EdgeInsets.fromLTRB(8, 2, 8, 8),
+    child: Column(
+      children: [
+        Row(
+          children: [
+            const SizedBox(width: 4),
+            Expanded(child: Text(title, style: Lettering.label(17, Tint.ink))),
+            IconButton(
+              onPressed: onDone,
+              tooltip: 'Not now',
+              visualDensity: VisualDensity.compact,
+              icon: const Icon(Icons.close_rounded, color: Tint.ink),
+            ),
+          ],
+        ),
+        for (var i = 0; i < cells.length; i += columns)
+          Row(
+            children: [
+              for (var k = i; k < i + columns; k++)
+                Expanded(
+                  child: k < cells.length ? cells[k] : const SizedBox.shrink(),
+                ),
+            ],
+          ),
+      ],
+    ),
+  );
 }
 
 class _RankPicker extends StatelessWidget {
@@ -959,9 +1169,24 @@ class _FlatSeats extends StatelessWidget {
                       color: const Color(0xD91D1433),
                       borderRadius: BorderRadius.circular(10),
                     ),
-                    child: Text(
-                      '${s.name}  ${g?.count(s.id) ?? 0}',
-                      style: Lettering.label(16),
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Text(
+                          '${s.name}  ${g?.count(s.id) ?? 0}',
+                          style: Lettering.label(16),
+                        ),
+                        if (g != null && g.gagged(s.id))
+                          Padding(
+                            padding: const EdgeInsets.only(left: 5),
+                            child: Icon(
+                              PowerUp.gag.icon,
+                              size: 16,
+                              color: Tint.paper,
+                              semanticLabel: 'zipped up',
+                            ),
+                          ),
+                      ],
                     ),
                   ),
                 ],

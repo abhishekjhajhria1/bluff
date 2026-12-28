@@ -90,13 +90,35 @@ SOUNDS = {
     'coin': mix(0.45, (0, tone(1568, 0.1, 18, (1, 0.5))), (0.07, tone(2093, 0.36, 9, (1, 0.5)))),
     'win': mix(1.7, *[(at, brass([f, f], d) * 0.8) for f, at, d in
                       [(392, 0, 0.14), (523, 0.15, 0.14), (659, 0.3, 0.14), (784, 0.45, 0.3), (659, 0.77, 0.14), (784, 0.92, 0.7)]]),
+    # A rubber duck: a pinched reed that slides up, then lets go.
+    'squeak': mix(0.42, *[(at, low_pass(np.sign(np.sin(sweep(a, b, d))) * 0.6 + np.sin(sweep(a * 2, b * 2, d)), 3600) * np.sin(np.pi * time(d) / d) ** 0.5)
+                          for at, a, b, d in [(0, 620, 1150, 0.13), (0.17, 1100, 720, 0.18)]]),
+    'slap': mix(0.4, (0, noise(0.05) * decay(0.05, 55) * 1.5), (0.01, low_pass(noise(0.3), np.linspace(3800, 500, int(RATE * 0.3))) * decay(0.3, 17) * 1.6),
+                (0, np.sin(sweep(300, 90, 0.12)) * decay(0.12, 26))),
+    'bees': low_pass(sum(np.sin(2 * np.pi * np.cumsum(f * (1 + 0.06 * np.sin(2 * np.pi * w * time(2.2) + w))) / RATE) ** 3 for f, w in [(196, 1.3), (211, 2.1), (233, 1.7), (189, 2.9)]), 1800)
+            * np.minimum(1, time(2.2) / 0.2) * np.minimum(1, (2.2 - time(2.2)) / 0.6),
+    'thunder': mix(1.8, (0, noise(0.08) * decay(0.08, 30) * 1.3), (0.03, low_pass(noise(1.7), np.linspace(520, 90, int(RATE * 1.7))) * decay(1.7, 2.4) * 5),
+                   *[(float(a), low_pass(noise(0.5), 240) * decay(0.5, 7) * 3) for a in (0.25, 0.55, 0.9)]),
+    # Whistles all the way down.
+    'fall': np.sin(sweep(1900, 420, 0.75, 0.8) + 0.8 * np.sin(2 * np.pi * 7 * time(0.75))) * np.minimum(1, time(0.75) / 0.05) * 0.8,
+    'clang': mix(1.5, (0, noise(0.03) * decay(0.03, 80)), *[(0, np.sin(2 * np.pi * f * time(1.5)) * decay(1.5, r) * a) for f, r, a in [(523, 3, 1), (1187, 4, 0.8), (1871, 5, 0.6), (2744, 7, 0.5), (311, 2.6, 0.7)]],
+                 (0, np.sin(sweep(130, 40, 0.3)) * decay(0.3, 9) * 1.6)),
+    'warp': np.sin(sweep(900, 110, 1.1, 0.5) * (1 + 0.02 * np.sin(2 * np.pi * 5 * time(1.1)))) * np.sin(np.pi * time(1.1) / 1.1) ** 0.6,
+    'rattle': mix(0.5, *[(float(a), low_pass(noise(0.05), 1400) * decay(0.05, 60) + 0.6 * np.sin(2 * np.pi * float(f) * time(0.05)) * decay(0.05, 70))
+                         for a, f in zip([0, 0.07, 0.13, 0.21, 0.28, 0.36], [240, 310, 220, 330, 260, 290])]),
+    'jackpot': mix(1.6, (0, np.sin(sweep(180, 900, 0.16)) * decay(0.16, 9)), *[(0.12 + i * 0.075, tone(f, 0.7, 5, (1, 0.35, 0.2))) for i, f in enumerate([523, 659, 784, 1047, 1319, 1568, 2093])]),
+    'gust': low_pass(noise(1.6), 260 + 1500 * np.sin(np.pi * time(1.6) / 1.6) ** 2 * (1 + 0.3 * np.sin(2 * np.pi * 3 * time(1.6)))) * np.sin(np.pi * time(1.6) / 1.6),
+    'burp': low_pass(np.sign(np.sin(sweep(62, 96, 0.9) + 2.5 * np.sin(2 * np.pi * 11 * time(0.9)))) * (0.7 + 0.5 * noise(0.9)), 420 + 500 * np.sin(np.pi * time(0.9) / 0.9))
+            * np.sin(np.pi * time(0.9) / 0.9) ** 0.5,
+    'zip': low_pass(noise(0.32) * (np.sin(sweep(90, 260, 0.32)) > 0), np.linspace(1800, 6500, int(RATE * 0.32))) * np.minimum(1, time(0.32) / 0.02),
+    'boing': np.sin(sweep(150, 420, 0.55, 0.4) + 3.2 * np.sin(2 * np.pi * 17 * time(0.55)) * decay(0.55, 6)) * decay(0.55, 6),
     'tap': low_pass(noise(0.03), 2200) * decay(0.03, 110),
 }
 
 out = Path('assets/sfx')
 out.mkdir(parents=True, exist_ok=True)
 for name, x in SOUNDS.items():
-    x = x / np.max(np.abs(x)) * (0.35 if name in ('tick', 'tap', 'card', 'whoosh') else 0.7)
+    x = x / np.max(np.abs(x)) * (0.35 if name in ('tick', 'tap', 'card', 'whoosh', 'bees') else 0.7)
     with wave.open(str(out / f'{name}.wav'), 'wb') as f:
         f.setnchannels(1)
         f.setsampwidth(2)

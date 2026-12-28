@@ -25,7 +25,7 @@ class HomeScreen extends StatelessWidget {
           children: [
             Row(
               children: [
-                const Purse(),
+                Purse(onTap: () => openShop(context, tab: ShopTab.coins)),
                 const Spacer(),
                 if (!p.premium) ...[
                   Dot(
@@ -33,7 +33,7 @@ class HomeScreen extends StatelessWidget {
                     label: 'Premium',
                     color: Tint.marigold,
                     ink: Tint.ink,
-                    onTap: () => openShop(context, tab: 4),
+                    onTap: () => openShop(context, tab: ShopTab.premium),
                   ),
                   const SizedBox(width: 8),
                 ],
@@ -74,6 +74,12 @@ class HomeScreen extends StatelessWidget {
                           (m) => !m.claimed && m.progress >= m.mission.goal,
                         ),
                         () => openSheet(context, (_) => const _Missions()),
+                      ),
+                      _Shortcut(
+                        Icons.redeem_rounded,
+                        'Boxes',
+                        badge: p.boxes.values.any((n) => n > 0),
+                        () => openShop(context, tab: ShopTab.boxes),
                       ),
                       _Shortcut(
                         Icons.storefront_rounded,
@@ -400,6 +406,7 @@ class _Daily extends StatelessWidget {
               _Day(
                 i,
                 dailyCoins[i - 1] * (p.premium ? 2 : 1),
+                box: i == dailyCoins.length,
                 done: i < day || i == day && !p.dailyReady,
                 now: p.dailyReady && i == day.clamp(1, dailyCoins.length),
               ),
@@ -408,12 +415,17 @@ class _Daily extends StatelessWidget {
         const SizedBox(height: 18),
         Slab(
           label: p.dailyReady
-              ? 'Take ${p.dailyAmount} coins'
+              ? 'Take ${p.dailyAmount} coins${p.dailyBox ? ' and a box' : ''}'
               : 'Come back tomorrow',
           color: Tint.marigold,
           ink: Tint.ink,
           onTap: p.dailyReady
-              ? () => bluff.say('+${p.claimDaily()} coins')
+              ? () {
+                  final box = p.dailyBox;
+                  bluff.say(
+                    '+${p.claimDaily()} coins${box ? ' and an Odd Box' : ''}',
+                  );
+                }
               : null,
         ),
         const SizedBox(height: 10),
@@ -424,9 +436,16 @@ class _Daily extends StatelessWidget {
 }
 
 class _Day extends StatelessWidget {
-  const _Day(this.day, this.coins, {required this.done, required this.now});
+  const _Day(
+    this.day,
+    this.coins, {
+    required this.box,
+    required this.done,
+    required this.now,
+  });
   final int day;
   final int coins;
+  final bool box;
   final bool done;
   final bool now;
   @override
@@ -451,7 +470,14 @@ class _Day extends StatelessWidget {
         if (done)
           const Icon(Icons.check_rounded, color: Tint.paper, size: 20)
         else
-          Coins(coins, size: 18, color: now ? Tint.paper : Tint.ink),
+          FittedBox(
+            child: Row(
+              children: [
+                Coins(coins, size: 18, color: now ? Tint.paper : Tint.ink),
+                if (box) const BoxPicture(Box.odd, size: 22),
+              ],
+            ),
+          ),
       ],
     ),
   );
@@ -463,16 +489,19 @@ class AdCoins extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final bluff = Bluff.of(context), left = bluff.profile.adsLeft;
+    final pack = adPacks.first;
     return Slab(
-      label: left > 0 ? 'Watch an ad for $adReward coins' : 'No more ads today',
+      label: left > 0
+          ? 'Watch an ad for ${pack.coins} coins'
+          : 'No more ads today',
       sub: left > 0 ? '$left left today' : null,
       size: 20,
       icon: Icons.play_circle_fill_rounded,
       color: Tint.peacock,
       onTap: left > 0
           ? () async {
-              if (await watchAd(context) && bluff.profile.adWatched(adReward)) {
-                bluff.say('+$adReward coins');
+              if (await watchAd(context) && bluff.profile.adTowards(pack)) {
+                bluff.say('+${pack.coins} coins');
               }
             }
           : null,
@@ -622,6 +651,16 @@ class Rules extends StatelessWidget {
       'When someone plays their last cards, you get 8 seconds to call them. '
           'Nobody does, or they were honest? They win.',
     ),
+    (
+      'Use your powers',
+      'Every match deals you a free power-up, and you can bring more. Your '
+          'super charges as you lie, catch liars and pick up the pile.',
+    ),
+    (
+      'Make a scene',
+      'Tap an animal at any time to throw something at it. The smiley makes '
+          'your own animal laugh, sweat or yawn, whether you mean it or not.',
+    ),
   ];
 
   @override
@@ -641,11 +680,6 @@ class Rules extends StatelessWidget {
             ],
           ),
         ),
-      Text(
-        'Tap an animal at any time to throw a tomato at it.',
-        style: Lettering.label(18, Tint.ink),
-      ),
-      const SizedBox(height: 14),
       Slab(label: 'Got it', onTap: () => Navigator.of(context).pop()),
     ],
   );

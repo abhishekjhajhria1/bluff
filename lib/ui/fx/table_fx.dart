@@ -18,7 +18,23 @@ class ScreenSplat extends Fx {
   @override
   void paint(Canvas canvas, Size size, double t) {
     final rng = Random(seed);
-    final blobs = item == Throwable.slipper || item == Throwable.rose ? 1 : 3;
+    final blobs = switch (item) {
+      Throwable.slipper ||
+      Throwable.rose ||
+      Throwable.crown ||
+      Throwable.duck ||
+      Throwable.trout ||
+      Throwable.clock ||
+      Throwable.cloud ||
+      Throwable.anvil ||
+      Throwable.pie => 1,
+      _ => 3,
+    };
+    final wide = switch (item) {
+      Throwable.anvil || Throwable.cloud => 1.7,
+      Throwable.pie => 1.25,
+      _ => .8,
+    };
     for (var i = 0; i < blobs; i++) {
       final p = span(t, i * .04, 1);
       if (p <= 0) continue;
@@ -30,7 +46,7 @@ class ScreenSplat extends Fx {
       paintSplat(
         canvas,
         item,
-        size.width * (i == 0 ? .8 : .42),
+        size.width * (i == 0 ? wide : .42),
         seed + i,
         grow: Curves.easeOutBack.transform(span(p, 0, .12)),
         drip: p * 1.4,

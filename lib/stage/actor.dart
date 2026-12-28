@@ -35,6 +35,12 @@ class Pose {
   double leftCurl = 0.9, rightCurl = 0.15;
   Vector3 tail = Vector3.zero();
   double trunk = 0;
+
+  /// Extra turn of the head, taken at face value: whole turns look the same.
+  double spin = 0;
+
+  /// 1 flattened like a pancake, below 0 stretched tall.
+  double squash = 0;
 }
 
 final _holding = euler(-0.5, -1.25, 0.3);
@@ -89,6 +95,15 @@ class Actor {
   bool gloating = false;
   bool sulking = false;
 
+  /// Someone has closed their mouth for them.
+  bool zipped = false;
+
+  /// Something is going on that they shouldn't fidget through.
+  bool tense = false;
+
+  /// Seconds left of wading through treacle.
+  double slowFor = 0;
+
   /// What they're looking at, in the character's own space.
   Vector3? gaze;
 
@@ -118,7 +133,8 @@ class Actor {
       _lift = _s(0, 60, 9),
       _trunk = _s(0, 40, 6),
       _curlL = _s(0.9, 200, 22),
-      _curlR = _s(0.1, 200, 22);
+      _curlR = _s(0.1, 200, 22),
+      _squash = _s(0, 420, 9);
   final _left = Spring3(Pose().left, stiffness: 150, damping: 19);
   final _right = Spring3(Pose().right, stiffness: 190, damping: 21);
   Quaternion _turnL = _holding, _turnR = Quaternion.identity();
@@ -139,12 +155,28 @@ class Actor {
   Vector3 get handAt => toWorld(_right.value + Vector3(0, 0.02, 0.09));
   Node get headNode => _node['head']!;
 
+  /// How high the top of the head is above [headNode].
+  double get crownHeight => switch (kind) {
+    'elephant' || 'gorilla' => 0.375,
+    'lion' => 0.43,
+    'crocodile' => 0.24,
+    'fox' => 0.29,
+    _ => 0.32,
+  };
+
+  /// How far the snout sticks out in front of [headNode].
+  double get snout => switch (kind) {
+    'crocodile' => 0.45,
+    'elephant' || 'fox' => 0.355,
+    'gorilla' || 'lion' => 0.275,
+    _ => 0.31,
+  };
+
   // ------------------------------------------------------------ performances
 
-  void _do(double seconds, Performance p, {double delay = 0, bool cut = true}) {
-    if (cut) _acts.clear();
-    _acts.add(_Act(seconds, p, delay: delay));
-  }
+  void _do(double seconds, Performance p, {double delay = 0}) => _acts
+    ..clear()
+    ..add(_Act(seconds, p, delay: delay));
 
   void stop() => _acts.clear();
 
@@ -207,11 +239,12 @@ class Actor {
   }
 
   /// Someone just called them out and nobody knows yet.
-  void sweat() {
-    _do(6, (p, t) {
+  void sweat({double seconds = 6}) {
+    _do(seconds, (p, t) {
       final jolt = bump(t, 0, 0.08, 0.2, 0.5);
       p.lift += 0.10 * jolt;
-      p.eyes += 0.32 * bump(t, 0, 0.1, 5.4, 6);
+      p.eyes += 0.32 * bump(t, 0, 0.1, seconds - 0.6, seconds);
+      p.nod = min(p.nod, 0.08);
       p.brow = 0.9;
       p.worry = 0.8;
       p.lids = 0;
@@ -229,6 +262,7 @@ class Actor {
   void guilty() {
     _do(3.6, (p, t) {
       final pop = bump(t, 0, 0.12, 1.3, 1.8);
+      _faceUp(p, pop);
       p.neck += 0.62 * pop;
       p.eyes += 0.75 * bump(t, 0, 0.1, 0.9, 1.4);
       p.head += 0.16 * pop * sin(t * 16);
@@ -248,6 +282,114 @@ class Actor {
       p.lean += 0.20 * sad;
       p.lids = mix(p.lids, 0.55, sad);
       p.trunk -= 0.4 * sad;
+    });
+  }
+
+  /// Caught, and the head won't stop going round.
+  void spinOut() {
+    _do(3.7, (p, t) {
+      final whirl = bump(t, 0, 0.12, 1.3, 1.7);
+      _faceUp(p, whirl);
+      p.spin = ramp(t, 0.05, 1.6) * 6 * pi;
+      p.neck += 0.26 * whirl;
+      p.eyes += 0.5 * whirl;
+      p.jaw = max(p.jaw, 0.85 * whirl);
+      p.brow = 1;
+      p.worry = 1;
+      p.right = mix3(
+        p.right,
+        Vector3(-0.52, 1.25 + 0.10 * sin(t * 14), 0.12),
+        whirl,
+      );
+      p.rightHand = euler(0, -1.4, 0);
+      p.rightCurl = 0;
+      _dizzy(p, t, bump(t, 1.5, 1.8, 3.1, 3.7));
+    });
+  }
+
+  /// Looks up from the cards and moves them out of the way, so everyone gets
+  /// to see the face.
+  static void _faceUp(Pose p, double on, [double nod = 0]) {
+    p.nod = mix(p.nod, nod, on);
+    p.look = mix(p.look, 0, on * 0.7);
+    p.left = mix3(p.left, Vector3(0.25, 0.86, 0.36), on);
+  }
+
+  /// Seeing stars.
+  static void _dizzy(Pose p, double t, double on) {
+    _faceUp(p, on);
+    p.sway += 0.13 * sin(t * 5.3) * on;
+    p.tilt += 0.42 * sin(t * 4.4) * on;
+    p.nod += (0.12 + 0.10 * cos(t * 4.4)) * on;
+    p.lids = mix(p.lids, 0.5 + 0.25 * sin(t * 8), on);
+    p.jaw = max(p.jaw, 0.25 * on);
+    p.ears = mix(p.ears, -0.8, on);
+  }
+
+  /// Caught. The head fills up with excuses, then lets go of them all at once.
+  void inflate() {
+    _do(3.8, (p, t) {
+      final full = ramp(t, 0.05, 1.0) * (1 - ramp(t, 1.3, 1.85));
+      final whee = bump(t, 1.3, 1.36, 1.7, 2.0);
+      _faceUp(p, max(full, whee));
+      p.head += 0.85 * full;
+      p.eyes += 0.35 * full;
+      p.neck += 0.22 * full;
+      p.lift += 0.20 * full;
+      p.brow = 1;
+      p.worry = 1;
+      p.lids = 0;
+      p.jaw = max(p.jaw * (1 - full), whee * (0.7 + 0.3 * sin(t * 46)));
+      p.look += 1.3 * sin(t * 23) * whee;
+      p.tilt += 0.7 * sin(t * 17) * whee;
+      p.right = mix3(p.right, Vector3(-0.42, 1.36, 0.18), full);
+      p.rightHand = euler(0, -1.4, 0);
+      p.rightCurl = 0;
+      _dizzy(p, t, bump(t, 1.9, 2.2, 3.2, 3.8));
+    });
+  }
+
+  /// Caught, and hoping nobody will look under the table.
+  void sinkAway() {
+    _do(3.8, (p, t) {
+      final down = ramp(t, 0.15, 0.9) * (1 - ramp(t, 2.9, 3.6));
+      p.lift -= 0.56 * down;
+      p.eyes += 0.35 * bump(t, 0, 0.1, 3, 3.6);
+      p.lids = 0;
+      p.brow = 1;
+      p.worry = 1;
+      p.ears = -down;
+      p.jaw = max(p.jaw, 0.6 * bump(t, 0, 0.08, 0.3, 0.6));
+      p.nod = mix(p.nod, -0.10, down);
+      p.look = mix(p.look, 0.75 * sin(t * 3.4), down);
+      p.right = mix3(p.right, Vector3(-0.24, 0.80, 0.36), down);
+      p.rightCurl = 0.55;
+      if (!holdingCards) {
+        p.left = mix3(p.left, Vector3(0.24, 0.80, 0.36), down);
+        p.leftCurl = 0.55;
+      }
+    });
+  }
+
+  /// Caught. Faints face down on the table.
+  void faint() {
+    _do(3.8, (p, t) {
+      final swoon = bump(t, 0.05, 0.4, 0.65, 0.95);
+      final down = ramp(t, 0.80, 1.02) * (1 - ramp(t, 3.0, 3.6));
+      p.lean += -0.34 * swoon + 1.02 * down;
+      p.tilt += 0.4 * swoon + 0.35 * down;
+      p.nod += -0.4 * swoon + 0.75 * down;
+      p.eyes += 0.4 * bump(t, 0, 0.08, 0.3, 0.6);
+      p.jaw = max(p.jaw, 0.8 * bump(t, 0, 0.08, 0.5, 0.9) + 0.2 * down);
+      p.lids = mix(p.lids, 1, max(swoon, down));
+      p.worry = 1;
+      p.ears = -down;
+      p.lift += 0.05 * bump(t, 1.0, 1.05, 1.08, 1.2);
+      p.right = mix3(p.right, Vector3(-0.10, 1.38, 0.24), swoon);
+      p.right = mix3(p.right, Vector3(-0.34, 0.80, 0.56), down);
+      p.rightHand = euler(0, -1.1 * swoon, 0);
+      p.rightCurl = 0.1;
+      p.trunk += 1.2 * swoon;
     });
   }
 
@@ -391,6 +533,513 @@ class Actor {
     });
   }
 
+  /// Gets down, as far as a chair allows.
+  void dance({double seconds = 4.2}) {
+    _do(seconds, (p, t) {
+      final on = bump(t, 0, 0.25, seconds - 0.4, seconds);
+      _faceUp(p, on);
+      final beat = t * 2 * pi * 1.05, step = sin(beat);
+      p.sway += 0.24 * step * on;
+      p.twist += 0.38 * sin(beat + 0.6) * on;
+      p.tilt -= 0.24 * step * on;
+      p.look += 0.25 * sin(beat * 0.5) * on;
+      p.lift += 0.10 * step.abs() * on;
+      p.nod += 0.16 * sin(beat * 2) * on;
+      // One finger at the ceiling, then across to the floor.
+      final up = 0.5 + 0.5 * sin(beat * 0.5);
+      p.right = mix3(
+        p.right,
+        mix3(Vector3(0.10, 0.96, 0.42), Vector3(-0.46, 1.66, 0.16), up),
+        on,
+      );
+      p.rightHand = euler(0, -1.45, 0.4 * step);
+      p.rightCurl = 0.35;
+      p.left = p.left + Vector3(0.05 * step, 0.05 * step.abs(), 0) * on;
+      p.jaw = max(p.jaw, 0.38 * on * (0.6 + 0.4 * step.abs()));
+      p.lids = mix(p.lids, 0.45, on);
+      p.brow = 0.8 * on;
+      p.ears = step * on;
+      p.trunk += 0.8 * step * on;
+    });
+  }
+
+  void cry() {
+    _do(3.6, (p, t) {
+      final on = bump(t, 0, 0.3, 3.1, 3.6);
+      _faceUp(p, on);
+      final sob = sin(t * 9).abs();
+      p.nod += (0.16 - 0.14 * sob) * on;
+      p.lean += (0.16 - 0.05 * sob) * on;
+      p.lift += 0.02 * sob * on;
+      p.jaw = max(p.jaw, on * (0.45 + 0.35 * sob));
+      p.lids = mix(p.lids, 0.85, on);
+      p.worry = on;
+      p.brow = 0.7 * on;
+      p.ears = -on;
+      final wipe = 0.5 + 0.5 * sin(t * 4.5);
+      p.right = mix3(
+        p.right,
+        Vector3(-0.15 + 0.07 * wipe, 1.24 - 0.03 * wipe, 0.33),
+        on,
+      );
+      p.rightHand = euler(0.2, -1.3, 0.5);
+      p.rightCurl = 0.8;
+      p.trunk -= 0.6 * on;
+    });
+  }
+
+  /// Hammers the table until it feels better.
+  void rage() {
+    _do(2.8, (p, t) {
+      final on = bump(t, 0, 0.18, 2.3, 2.8);
+      _faceUp(p, on);
+      final fist = max(0.0, sin(t * 15));
+      p.worry = mix(p.worry, -1, on);
+      p.brow = mix(p.brow, -0.8, on);
+      p.lean += (0.26 - 0.06 * fist) * on;
+      p.right = mix3(p.right, Vector3(-0.26, 0.80 + 0.26 * fist, 0.42), on);
+      p.rightHand = _fist;
+      p.rightCurl = 1;
+      p.jaw = max(p.jaw, on * (0.55 + 0.4 * sin(t * 24).abs()));
+      p.look += 0.14 * sin(t * 31) * on;
+      p.head += 0.12 * on;
+      p.lift += 0.03 * (1 - fist) * on;
+      p.ears = mix(p.ears, -1, on);
+      p.eyes += 0.15 * on;
+      p.trunk += 1.6 * on;
+    });
+  }
+
+  void yawn() {
+    _do(3.2, (p, t) {
+      final on = bump(t, 0.1, 1.0, 1.8, 2.7);
+      _faceUp(p, on);
+      p.jaw = max(p.jaw, 1.05 * on);
+      p.lids = mix(p.lids, 1, on);
+      p.nod -= 0.36 * on;
+      p.lean -= 0.18 * on;
+      p.brow = 0.8 * on;
+      p.ears = -0.7 * on;
+      p.right = mix3(p.right, Vector3(-0.40, 1.64, 0.02), on);
+      p.right.x += 0.02 * sin(t * 20) * on;
+      p.rightHand = euler(0, -1.4, 0);
+      p.rightCurl = 0.9;
+      p.trunk += 1.1 * on;
+    });
+  }
+
+  /// The kiss leaves the hand at [kissed].
+  static const kissed = 0.85;
+  void kiss() {
+    _do(2.2, (p, t) {
+      final up = bump(t, 0, 0.25, 0.6, 0.8);
+      final away = bump(t, 0.7, 0.95, 1.6, 2.1);
+      _faceUp(p, bump(t, 0, 0.2, 1.6, 2.1));
+      p.right = mix3(p.right, Vector3(-0.05, 1.20, 0.42), up);
+      p.right = mix3(p.right, Vector3(-0.20, 1.18, 0.66), away);
+      p.rightHand = euler(0, mix(-1.4, 0.2, away), 0);
+      p.rightCurl = 0.1;
+      p.lids = mix(p.lids, 0.85, bump(t, 0, 0.2, 1.7, 2.1));
+      p.tilt += 0.20 * (up + away);
+      p.nod += 0.10 * up;
+      p.lean += 0.10 * away;
+      p.brow = 0.6;
+      p.ears = up + away;
+      p.jaw = max(p.jaw, 0.18 * away);
+    });
+  }
+
+  // ------------------------------------------------- what things do to them
+
+  /// A wet fish across the chops, there and back.
+  void slapped() {
+    _do(2.2, (p, t) {
+      final there = bump(t, 0, 0.05, 0.16, 0.34);
+      final back = bump(t, 0.34, 0.40, 0.50, 0.80);
+      _faceUp(p, bump(t, 0, 0.05, 1.7, 2.2));
+      p.look += 1.35 * there - 1.35 * back;
+      p.tilt += 0.35 * there - 0.35 * back;
+      p.sway += 0.12 * there - 0.12 * back;
+      p.neck += 0.10 * (there + back);
+      p.jaw = max(p.jaw, 0.6 * bump(t, 0, 0.05, 0.9, 1.4));
+      p.lids = bump(t, 0, 0.04, 0.6, 0.8);
+      p.eyes += 0.3 * bump(t, 0.7, 0.85, 1.6, 2.1);
+      p.worry = 0.8;
+      p.ears = 0.8 * (back - there);
+      p.trunk += 1.4 * (there - back);
+    });
+  }
+
+  /// Something sharp on the nose. Sits very still after the first shock.
+  void prickled() {
+    _do(4.6, (p, t) {
+      final shock = bump(t, 0, 0.06, 0.6, 0.9);
+      final still = bump(t, 0.7, 1.0, 4.0, 4.6);
+      _faceUp(p, bump(t, 0, 0.1, 4.0, 4.6));
+      p.lift += 0.24 * bump(t, 0, 0.10, 0.18, 0.5);
+      p.eyes += 0.55 * shock + 0.30 * still;
+      p.jaw = max(p.jaw, 1.0 * shock * (0.7 + 0.3 * sin(t * 34)));
+      p.brow = 1;
+      p.worry = 1;
+      p.lids = 0;
+      p.nod = mix(p.nod, 0.10, still);
+      p.look = mix(p.look, 0.03 * sin(t * 27), still);
+      p.right = mix3(
+        p.right,
+        Vector3(-0.40, 1.34 + 0.08 * sin(t * 24), 0.24),
+        max(shock, still * 0.8),
+      );
+      p.rightHand = euler(0, -1.4, 0.4 * sin(t * 24) * shock);
+      p.rightCurl = 0;
+      p.ears = -1;
+    });
+  }
+
+  /// Bees.
+  void swat(double seconds) {
+    _do(seconds, (p, t) {
+      final on = bump(t, 0, 0.2, seconds - 0.4, seconds);
+      _faceUp(p, on);
+      p.right = mix3(
+        p.right,
+        Vector3(-0.12 + 0.34 * sin(t * 10.5), 1.46 + 0.16 * sin(t * 7), 0.30),
+        on,
+      );
+      p.rightHand = euler(0, -0.6, 0.8 * sin(t * 10.5));
+      p.rightCurl = 0.05;
+      p.look += 0.75 * sin(t * 5.3) * on;
+      p.nod += 0.22 * sin(t * 6.7) * on;
+      p.lean += 0.14 * sin(t * 4.1) * on;
+      p.sway += 0.10 * sin(t * 3.3) * on;
+      p.neck += 0.09 * sin(t * 8).abs() * on;
+      p.jaw = max(p.jaw, on * (0.35 + 0.35 * sin(t * 13).abs()));
+      p.eyes += 0.2 * on;
+      p.worry = on;
+      p.brow = on;
+      p.ears = sin(t * 21) * on;
+      p.trunk += 1.5 * sin(t * 9) * on;
+    });
+  }
+
+  /// Private weather: hunches under it, gets struck at [zap], dries off.
+  void rainedOn(double seconds, {double zap = 2.6}) {
+    _do(seconds + 1, (p, t) {
+      final wet = bump(t, 0.2, 0.7, seconds - 0.2, seconds);
+      final shock = bump(t, zap, zap + 0.03, zap + 0.5, zap + 0.75);
+      _faceUp(p, wet, 0.10 * (1 - shock));
+      p.lean += 0.12 * wet;
+      p.lids = mix(p.lids, 0.55, wet);
+      p.worry = wet;
+      p.ears = -wet;
+      p.neck -= 0.03 * wet;
+      p.trunk -= 0.4 * wet;
+      final jitter = sin(t * 90) * shock;
+      p.lids = mix(p.lids, 0, shock);
+      p.eyes += 0.7 * shock;
+      p.jaw = max(p.jaw, shock);
+      p.lift += 0.16 * shock;
+      p.look += 0.12 * jitter;
+      p.sway += 0.03 * jitter;
+      p.ears = mix(p.ears, 1.3, shock);
+      p.right = mix3(
+        p.right,
+        Vector3(-0.56, 1.30 + 0.04 * jitter, 0.16),
+        shock,
+      );
+      p.rightHand = euler(0, -1.4, 0);
+      p.rightCurl = 0;
+      final dry = bump(t, seconds, seconds + 0.1, seconds + 0.7, seconds + 1);
+      p.look += 0.75 * sin(t * 28) * dry;
+      p.tilt += 0.3 * sin(t * 28 + 1) * dry;
+      p.ears += sin(t * 28) * dry;
+    });
+  }
+
+  /// What's that whistling noise?
+  void dread() {
+    _do(1.3, (p, t) {
+      final on = ramp(t, 0, 0.2);
+      p.nod = mix(p.nod, -0.62, on);
+      p.look = mix(p.look, 0, on);
+      p.eyes += 0.5 * ramp(t, 0.2, 0.8);
+      p.lids = 0;
+      p.brow = on;
+      p.worry = on;
+      p.jaw = max(p.jaw, 0.6 * ramp(t, 0.3, 0.8));
+      p.ears = -on;
+      p.neck -= 0.04 * on;
+    });
+  }
+
+  /// Something very heavy, from very high up.
+  void squashed() {
+    _do(3.4, (p, t) {
+      final flat = ramp(t, 0, 0.05) * (1 - ramp(t, 1.75, 1.82));
+      _faceUp(p, ramp(t, 0, 0.05) * (1 - ramp(t, 1.9, 2.1)), -0.30);
+      p.squash = flat - 0.30 * bump(t, 1.80, 1.86, 1.90, 2.1);
+      p.lids = 0;
+      p.eyes += 0.35 * flat;
+      p.jaw = max(p.jaw, 0.25 * flat);
+      p.worry = 1;
+      p.brow = 0.6;
+      p.look = mix(p.look, 0.4 * sin(t * 3), flat);
+      p.right = mix3(p.right, Vector3(-0.42, 0.98, 0.42), flat);
+      p.rightCurl = 0;
+      _dizzy(p, t, bump(t, 1.95, 2.2, 2.9, 3.4));
+    });
+  }
+
+  /// Something nice landed on their head.
+  void preen() {
+    _do(2.8, (p, t) {
+      final on = bump(t, 0.1, 0.4, 2.3, 2.8);
+      _faceUp(p, on);
+      p.lean -= 0.14 * on;
+      p.nod -= 0.10 * on;
+      p.look += 0.30 * sin(t * 2.4) * on;
+      p.tilt += 0.10 * sin(t * 2.4) * on;
+      p.lids = mix(p.lids, 0.5, on);
+      p.brow = 0.8 * on;
+      p.worry -= 0.3 * on;
+      p.ears = on;
+      p.neck += 0.05 * on;
+      p.right = mix3(p.right, Vector3(-0.17, 1.55, 0.14), on);
+      p.right.y += 0.015 * sin(t * 9) * on;
+      p.rightHand = euler(0, -1.2, 0.5);
+      p.rightCurl = 0.55;
+      p.jaw = max(p.jaw, 0.2 * on);
+    });
+  }
+
+  /// Looks up at whatever just settled on their head.
+  void wonder() {
+    _do(2.6, (p, t) {
+      final tap = bump(t, 0, 0.05, 0.12, 0.3);
+      final up = bump(t, 0.3, 0.6, 2.0, 2.6);
+      _faceUp(p, bump(t, 0, 0.1, 2.0, 2.6));
+      p.nod += 0.35 * tap - 0.34 * up;
+      p.neck -= 0.03 * tap;
+      p.lids = bump(t, 0, 0.04, 0.2, 0.35);
+      p.eyes += 0.18 * up;
+      p.brow = up;
+      p.tilt += 0.16 * sin(t * 3) * up;
+      p.jaw = max(p.jaw, 0.28 * up);
+      p.ears = up;
+    });
+  }
+
+  /// Someone has it in for them, and they know.
+  void gulp({double delay = 0}) {
+    _do(1.9, (p, t) {
+      final on = bump(t, 0, 0.15, 1.5, 1.9);
+      final down = bump(t, 0.7, 0.85, 0.95, 1.2);
+      _faceUp(p, on);
+      p.eyes += 0.25 * on;
+      p.lids = 0;
+      p.brow = on;
+      p.worry = on;
+      p.neck += 0.05 * on - 0.09 * down;
+      p.nod += 0.14 * down;
+      p.lean -= 0.08 * on;
+      p.right = mix3(p.right, Vector3(-0.07, 1.10, 0.30), on);
+      p.rightHand = euler(0.4, -1.2, 0.5);
+      p.rightCurl = 0.7;
+      p.ears = -on;
+    }, delay: delay);
+  }
+
+  /// One whole turn of the head, [way] 1 or -1.
+  void headTurn(double way) {
+    _do(1.3, (p, t) {
+      p.spin = way * 2 * pi * ramp(t, 0.05, 1.0);
+      final on = bump(t, 0, 0.1, 0.9, 1.3);
+      p.neck += 0.08 * on;
+      p.eyes += 0.25 * on;
+      p.lids = 0;
+      p.brow = on;
+    });
+  }
+
+  /// Holds on while everything blows past.
+  void windblown(double seconds) {
+    _do(seconds, (p, t) {
+      final on = bump(t, 0.1, 0.5, seconds - 0.5, seconds);
+      _faceUp(p, on, 0.05);
+      p.lean += (-0.20 + 0.06 * sin(t * 9)) * on;
+      p.sway += 0.05 * sin(t * 23) * on;
+      p.tilt += 0.16 * sin(t * 13) * on;
+      p.lids = mix(p.lids, 0.7, on);
+      p.jaw = max(p.jaw, on * (0.4 + 0.25 * sin(t * 31)));
+      p.ears = on * sin(t * 27) * 1.2;
+      p.worry = on;
+      p.neck += 0.10 * on;
+      p.right = mix3(p.right, Vector3(-0.26, 0.80, 0.36), on);
+      p.rightCurl = 0.7;
+      p.trunk += (1.4 + 0.5 * sin(t * 19)) * on;
+      p.tail.x += 0.5 * sin(t * 17) * on;
+    });
+  }
+
+  /// Hands over a crystal ball that floats at [orbAt].
+  static final orbAt = Vector3(-0.10, 1.02, 0.52);
+  void conjure() {
+    _do(2.8, (p, t) {
+      final on = bump(t, 0, 0.3, 2.3, 2.8);
+      p.right = mix3(
+        p.right,
+        orbAt +
+            Vector3(-0.17 + 0.05 * cos(t * 6), 0.10 + 0.05 * sin(t * 6), -0.04),
+        on,
+      );
+      p.rightHand = euler(0.6, -0.9, 0);
+      p.rightCurl = 0.2 + 0.2 * sin(t * 9);
+      p.nod = mix(p.nod, 0.34, on);
+      p.look = mix(p.look, -0.10, on);
+      p.lean += 0.14 * on;
+      p.eyes += 0.22 * on;
+      p.lids = 0;
+      p.brow = 0.8 * on;
+      p.jaw = max(p.jaw, 0.22 * on);
+    });
+  }
+
+  /// Leans over to watch a box do something odd, for as long as it takes.
+  void marvel(double seconds) {
+    _do(seconds, (p, t) {
+      final on = bump(t, 0, 0.4, seconds - 0.4, seconds);
+      p.lean += 0.10 * on;
+      p.nod = mix(p.nod, 0.30, on);
+      p.look = mix(p.look, 0.05 * sin(t * 2), on);
+      p.eyes += 0.22 * on;
+      p.lids = 0.05;
+      p.brow = on;
+      p.jaw = max(p.jaw, 0.30 * on);
+      p.ears = on;
+      p.neck += 0.04 * on;
+      p.right = mix3(p.right, Vector3(-0.30, 0.80, 0.34), on);
+    });
+  }
+
+  // ----------------------------------------------------- when nothing happens
+
+  double _nextFidget = 4;
+
+  /// Something to do while someone else is thinking.
+  void fidget() {
+    final all = [
+      yawn,
+      _scratch,
+      _whistle,
+      _peekOver,
+      _sneeze,
+      _float,
+      () => headTurn(_rng.nextBool() ? 1 : -1),
+      if (holdingCards) _fan,
+      if (holdingCards) _fan,
+    ];
+    all[_rng.nextInt(all.length)]();
+  }
+
+  void _scratch() {
+    _do(2.0, (p, t) {
+      final on = bump(t, 0, 0.3, 1.6, 2.0);
+      p.right = mix3(
+        p.right,
+        Vector3(-0.21 + 0.02 * sin(t * 26), 1.46 + 0.03 * sin(t * 26), 0.04),
+        on,
+      );
+      p.rightHand = euler(-0.4, -0.9, 0.8);
+      p.rightCurl = 0.6;
+      p.tilt -= 0.26 * on;
+      p.lids = mix(p.lids, 0.7, on);
+      p.ears = 0.6 * sin(t * 26) * on;
+      p.jaw = max(p.jaw, 0.15 * on);
+    });
+  }
+
+  void _whistle() {
+    _do(3.0, (p, t) {
+      final on = bump(t, 0, 0.3, 2.6, 3.0);
+      p.look = mix(p.look, 0.8 * sin(t * 1.4), on);
+      p.nod = mix(p.nod, -0.32, on);
+      p.jaw = max(p.jaw, on * (0.10 + 0.07 * sin(t * 11)));
+      p.lids = mix(p.lids, 0.4, on);
+      p.sway += 0.06 * sin(t * 5.5) * on;
+      p.brow = 0.7 * on;
+    });
+  }
+
+  /// A rubber neck and somebody else's cards.
+  void _peekOver() {
+    final side = _rng.nextBool() ? 1.0 : -1.0;
+    _do(2.8, (p, t) {
+      final spy = bump(t, 0.1, 0.8, 1.6, 1.9);
+      final innocent = bump(t, 1.8, 2.0, 2.5, 2.8);
+      p.neck += 0.34 * spy;
+      p.sway -= 0.20 * side * spy;
+      p.look = mix(p.look, 1.15 * side, spy);
+      p.nod = mix(p.nod, 0.42, spy);
+      p.eyes += 0.25 * spy;
+      p.brow = 0.8 * spy;
+      p.look = mix(p.look, -0.6 * side, innocent);
+      p.nod = mix(p.nod, -0.35, innocent);
+      p.jaw = max(p.jaw, 0.14 * innocent);
+    });
+  }
+
+  void _sneeze() {
+    _do(2.3, (p, t) {
+      final fill = ramp(t, 0.1, 1.1) * (1 - ramp(t, 1.15, 1.22));
+      final out = bump(t, 1.15, 1.22, 1.30, 1.7);
+      p.nod += -0.40 * fill + 0.60 * out;
+      p.lean += -0.20 * fill + 0.34 * out;
+      p.jaw = max(p.jaw, 0.6 * fill + out);
+      p.lids = max(p.lids, mix(0.6, 1, out) * max(fill, out));
+      p.brow = fill;
+      p.worry = fill;
+      p.lift += 0.10 * out;
+      p.head += 0.10 * fill + 0.14 * out;
+      p.ears = -out;
+      p.trunk += 1.0 * fill + 2.2 * out;
+    });
+  }
+
+  /// Drifts off the chair, and then notices.
+  void _float() {
+    _do(4.8, (p, t) {
+      final up = ramp(t, 0.2, 2.4) * (1 - ramp(t, 3.35, 3.55));
+      final oh = bump(t, 2.9, 3.0, 3.9, 4.6);
+      final calm = up * (1 - oh);
+      p.lift += (0.34 + 0.025 * sin(t * 3)) * up;
+      p.sway += 0.05 * sin(t * 1.9) * up;
+      p.lids = mix(p.lids, 1, calm);
+      p.nod = mix(p.nod, -0.08, calm);
+      p.look = mix(p.look, 0, calm);
+      p.right = mix3(p.right, Vector3(-0.34, 1.02, 0.30), calm);
+      p.rightHand = euler(0, 0, 2.6 * calm);
+      p.rightCurl = 0.4;
+      p.nod += 0.5 * bump(t, 2.95, 3.1, 3.3, 3.5);
+      p.eyes += 0.5 * oh;
+      p.jaw = max(p.jaw, 0.8 * oh);
+      p.brow = max(p.brow, oh);
+      p.lids = mix(p.lids, 0, oh);
+      p.squash = 0.22 * bump(t, 3.5, 3.56, 3.6, 3.8);
+    });
+  }
+
+  void _fan() {
+    _do(2.6, (p, t) {
+      final on = bump(t, 0, 0.3, 2.2, 2.6);
+      p.left = mix3(p.left, Vector3(0.20 + 0.05 * sin(t * 15), 1.08, 0.33), on);
+      p.leftHand = euler(-0.5 + 0.35 * sin(t * 15) * on, -1.25, 0.3);
+      p.lids = mix(p.lids, 0.6, on);
+      p.look = mix(p.look, 0.35, on);
+      p.nod -= 0.10 * on;
+      p.jaw = max(p.jaw, 0.12 * on);
+      p.ears = 0.4 * sin(t * 15) * on;
+    });
+  }
+
   /// A wink and a tap of the nose: something secret was armed.
   void scheme() {
     _do(1.8, (p, t) {
@@ -492,6 +1141,17 @@ class Actor {
       p.jaw = 0.18 + 0.14 * snore;
       p.ears = -0.6;
     }
+    if (zipped) {
+      // Mmmf. Mmmmf!
+      _faceUp(p, 0.75, 0.02);
+      final fuss = max(0.0, sin(t * 0.8) - 0.55) * 2.2;
+      p.jaw = 0.05 * fuss * sin(t * 30).abs();
+      p.worry = 0.7;
+      p.brow = 0.5 + 0.4 * fuss;
+      p.look += 0.22 * sin(t * 15) * fuss;
+      p.lift += 0.02 * sin(t * 19).abs() * fuss;
+      p.eyes += 0.12 + 0.15 * fuss;
+    }
     if (frozen) {
       p.sway += 0.014 * sin(t * 47);
       p.look += 0.035 * sin(t * 53);
@@ -527,9 +1187,20 @@ class Actor {
     }
   }
 
-  void tick(double dt) {
+  void tick(double elapsed) {
+    var dt = elapsed;
+    if (slowFor > 0) {
+      slowFor -= elapsed;
+      dt *= 0.28;
+    }
     _time += dt;
     _wander(dt);
+    if (busy || tense || thinking || asleep || frozen || zipped) {
+      if (_nextFidget < 2) _nextFidget = 2 + _rng.nextDouble() * 3;
+    } else if ((_nextFidget -= dt) <= 0) {
+      _nextFidget = 5 + _rng.nextDouble() * 9;
+      fidget();
+    }
     final p = _mood();
     if (_acts.isNotEmpty) {
       final act = _acts.first;
@@ -541,6 +1212,8 @@ class Actor {
           _acts.removeAt(0);
         } else {
           act.perform(p, act.time);
+          // Zipped is zipped, whatever else is going on.
+          if (zipped) p.jaw = min(p.jaw, 0.08);
         }
       }
     }
@@ -568,6 +1241,7 @@ class Actor {
     go(_trunk, p.trunk);
     go(_curlL, p.leftCurl);
     go(_curlR, p.rightCurl);
+    go(_squash, p.squash);
     _left.target = p.left;
     _left.tick(dt);
     _right.target = p.right;
@@ -594,6 +1268,12 @@ class Actor {
 
   void _apply(Pose p, double blink) {
     final rest = _rest;
+    // Flattened from the chair up, or a pancake would be under the table.
+    final flat = _squash.value.clamp(-0.5, 1.25);
+    final tall = 1 - 0.52 * flat, wide = 1 + 0.42 * flat;
+    model
+      ..scale = Vector3(wide, tall, wide)
+      ..position = Vector3(0, 0.62 * (1 - tall), 0);
     final hipsAt = rest['hips']! + Vector3(0, _lift.value, 0);
     _node['hips']!.position = hipsAt;
 
@@ -614,7 +1294,7 @@ class Actor {
     final yaw = _look.value - _twist.value;
     final pitch = _nod.value - _lean.value * 0.8;
     _turn('neck', euler(yaw * 0.3, pitch * 0.35, _tilt.value * 0.3));
-    _turn('head', euler(yaw * 0.7, pitch * 0.65, _tilt.value * 0.7));
+    _turn('head', euler(yaw * 0.7 + p.spin, pitch * 0.65, _tilt.value * 0.7));
     final stretch = _neck.value;
     _node['neck']!.position = rest['neck']! + Vector3(0, stretch * 0.35, 0);
     _node['head']!.position = rest['head']! + Vector3(0, stretch * 0.65, 0);
