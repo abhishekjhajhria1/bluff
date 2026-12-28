@@ -49,7 +49,7 @@ void paintSplat(
       final text = TextPainter(
         text: TextSpan(
           text: word,
-          style: Lettering.shout(17, front.withValues(alpha: opacity)),
+          style: Lettering.shout(13.5, front.withValues(alpha: opacity)),
         ),
         textDirection: TextDirection.ltr,
       )..layout();
