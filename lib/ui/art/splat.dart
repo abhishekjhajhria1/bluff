@@ -94,53 +94,86 @@ void paintSplat(
       }
       canvas.drawCircle(Offset.zero, 5, ink(Tint.marigold));
     case Throwable.cloud:
-      // Rain down the glass.
-      for (var i = 0; i < 30; i++) {
-        final x = (rng.nextDouble() - .5) * 100;
-        final start = -60 + rng.nextDouble() * 80;
-        final y = start + drip * (30 + rng.nextDouble() * 70);
-        final w = 1.6 + rng.nextDouble() * 1.8;
+      // Rain down the glass. Drawn much larger than the rest, so it's thin.
+      for (var i = 0; i < 70; i++) {
+        final x = (rng.nextDouble() - .5) * 64;
+        final start = -62 + rng.nextDouble() * 110;
+        final y = start + drip * (8 + rng.nextDouble() * 55);
+        final w = .5 + rng.nextDouble() * .7;
         canvas.drawLine(
           Offset(x, start),
           Offset(x, y),
-          _line(const Color(0xFFBFE9FF).withValues(alpha: opacity * .35), w),
+          _line(const Color(0xFFD9F3FF).withValues(alpha: opacity * .4), w),
         );
         canvas.drawOval(
-          Rect.fromCenter(center: Offset(x, y), width: w * 2, height: w * 2.8),
-          ink(const Color(0xFFD9F3FF)),
+          Rect.fromCenter(center: Offset(x, y), width: w * 2.4, height: w * 3),
+          ink(const Color(0xFFC4E9FF)),
+        );
+        canvas.drawCircle(
+          Offset(x - w * .4, y - w * .5),
+          w * .4,
+          ink(Colors.white),
         );
       }
     case Throwable.anvil:
       // The screen, or so it looks, has had enough.
-      final shard = _line(Colors.white.withValues(alpha: opacity), 1);
-      final dark = _line(Tint.ink.withValues(alpha: opacity * .55), 1.6);
-      final arms = [
-        for (var i = 0; i < 13; i++)
+      const arms = 19, rings = 7;
+      final points = [
+        for (var i = 0; i < arms; i++)
           () {
-            final a = i * 2 * pi / 13 + rng.nextDouble() * .3;
+            var a = (i + rng.nextDouble() * .8) * 2 * pi / arms;
             return [
-              for (var k = 0; k < 6; k++)
+              for (var k = 0; k < rings; k++)
                 Offset.fromDirection(
-                  a + (rng.nextDouble() - .5) * .22,
-                  k * (9 + rng.nextDouble() * 3),
+                  a += (rng.nextDouble() - .5) * .16,
+                  k * (2.2 + k * 1.9) * (.8 + rng.nextDouble() * .4),
                 ),
             ];
           }(),
       ];
-      final cracks = Path();
-      for (final (i, arm) in arms.indexed) {
-        cracks.addPolygon(arm, false);
-        final next = arms[(i + 1) % arms.length];
-        for (final k in const [1, 2, 4]) {
-          if (rng.nextDouble() < .75) {
-            cracks.addPolygon([arm[k], next[k]], false);
+      final cracks = Path(), fine = Path();
+      for (final (i, arm) in points.indexed) {
+        final next = points[(i + 1) % arms];
+        final reach = 3 + rng.nextInt(rings - 2);
+        cracks.addPolygon(arm.sublist(0, reach), false);
+        for (var k = 1; k < reach - 1; k++) {
+          final shard = Path()
+            ..addPolygon([arm[k], arm[k + 1], next[k + 1], next[k]], true);
+          // Every splinter catches the light its own way.
+          canvas.drawPath(
+            shard,
+            ink(Colors.white)
+              ..color = Colors.white.withValues(
+                alpha: opacity * .26 * pow(rng.nextDouble(), 3),
+              ),
+          );
+          if (rng.nextDouble() < (k < 3 ? .8 : .3)) {
+            fine.addPolygon([arm[k], next[k]], false);
           }
         }
       }
+      final dark = _line(Tint.ink.withValues(alpha: opacity * .5), .34);
       canvas
-        ..drawPath(cracks.shift(const Offset(.8, .8)), dark)
-        ..drawPath(cracks, shard)
-        ..drawCircle(Offset.zero, 3.5, ink(Colors.white));
+        ..drawPath(cracks.shift(const Offset(.22, .22)), dark)
+        ..drawPath(fine.shift(const Offset(.18, .18)), dark)
+        ..drawPath(
+          cracks,
+          _line(Colors.white.withValues(alpha: opacity * .95), .3),
+        )
+        ..drawPath(
+          fine,
+          _line(Colors.white.withValues(alpha: opacity * .8), .18),
+        );
+      for (var i = 0; i < 26; i++) {
+        canvas.drawCircle(
+          Offset.fromDirection(
+            rng.nextDouble() * 2 * pi,
+            3.4 * rng.nextDouble(),
+          ),
+          .3 + rng.nextDouble() * .5,
+          ink(Colors.white),
+        );
+      }
     case Throwable.clock:
       // It keeps time, after a fashion.
       final face = Path()
