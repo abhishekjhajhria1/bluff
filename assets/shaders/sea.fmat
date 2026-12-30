@@ -1,0 +1,61 @@
+// An endless checkerboard that behaves like water.
+material {
+  name: "Sea",
+  shading_model: unlit,
+  parameters: [
+    { name: "time", type: float, default: 0.0 },
+    { name: "chaos", type: float, default: 0.0 },
+    { name: "moon", type: vec3, default: [0.0, 6.0, -22.0] },
+    { name: "light", type: vec3, default: [0.62, 0.47, 0.34] },
+    { name: "dark", type: vec3, default: [0.035, 0.012, 0.115] },
+    { name: "haze", type: vec3, default: [0.95, 0.42, 0.22] },
+  ],
+}
+
+vertex {
+  void Vertex(inout VertexInputs vertex) {
+    float t = material_params.time;
+    vec3 p = vertex.world_position;
+    float swell = 0.16 + 0.55 * material_params.chaos;
+    vertex.world_position.y += swell * (sin(p.x * 0.45 + t * 0.7) + sin(p.z * 0.36 - t * 0.55 + p.x * 0.2) + 0.5 * sin((p.x - p.z) * 0.8 + t));
+  }
+}
+
+fragment {
+  void Surface(inout MaterialInputs material) {
+    highp vec3 p = GetWorldPosition();
+    float t = material_params.time;
+    float chaos = material_params.chaos;
+    highp float far = length(p.xz);
+
+    // The board bends slowly around the table.
+    highp float twist = 0.10 * sin(t * 0.13) + chaos * 0.9 * exp(-far * 0.05) * sin(t * 0.8);
+    highp float c = cos(twist);
+    highp float s = sin(twist);
+    highp vec2 q = vec2(c * p.x - s * p.z, s * p.x + c * p.z);
+    q += (0.16 + 0.5 * chaos) * vec2(sin(q.y * 1.1 + t * 0.9), cos(q.x * 0.9 - t * 0.7));
+    q *= 0.62;
+
+    // Checks, filtered so they don't shimmer in the distance.
+    highp vec2 w = fwidth(q) + 0.0001;
+    highp vec2 i = 2.0 * (abs(fract((q - 0.5 * w) * 0.5) - 0.5) - abs(fract((q + 0.5 * w) * 0.5) - 0.5)) / w;
+    float check = clamp(0.5 - 0.5 * i.x * i.y, 0.0, 1.0);
+    vec3 color = mix(material_params.dark, material_params.light, check);
+
+    // A wet shine that picks up the sky and the moon.
+    vec3 n = normalize(vec3(
+      0.10 * cos(p.x * 1.7 + t * 1.1) + 0.06 * cos((p.x + p.z) * 3.1 - t * 1.6),
+      1.0,
+      0.10 * cos(p.z * 1.5 - t * 0.9) + 0.06 * sin((p.x - p.z) * 2.7 + t * 1.3)));
+    vec3 v = GetViewDirection();
+    float fresnel = 0.05 + 0.75 * pow(1.0 - clamp(dot(n, v), 0.0, 1.0), 4.0);
+    vec3 r = reflect(-v, n);
+    vec3 sky = mix(material_params.haze, vec3(0.42, 0.06, 0.30), clamp(r.y * 2.6, 0.0, 1.0));
+    color = mix(color, sky, fresnel);
+    vec3 to_moon = normalize(material_params.moon - p);
+    color += vec3(1.0, 0.86, 0.66) * pow(max(dot(r, to_moon), 0.0), 420.0) * 0.8;
+
+    float haze = 1.0 - exp(-max(far - 9.0, 0.0) * 0.028);
+    material.base_color = vec4(mix(color, material_params.haze, haze), 1.0);
+  }
+}
